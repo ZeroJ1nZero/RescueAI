@@ -1,4 +1,6 @@
-# 🚒 연암소방대 - 영상 객체 분석 및 실내 공간지도 기반 소방 관제 시스템
+# 🚒 연암소방대 서버 (`server/`)
+
+> 저장소 전체 구조와 파트 규칙은 [루트 README](../README.md)를 보세요. **이 문서의 모든 명령은 `server/` 폴더에서 실행합니다.**
 
 > **영상 객체 분석에서 실내 공간지도 기반 관제까지**  
 > 본 프로젝트는 화재·재난 현장에서 수집된 영상 프레임(Gemma 3 4B VLM 객체·맥락 분석) 및 센서 데이터를 구조화하여, 실내 공간지도 위에 실시간으로 시각화하고 작전 의사결정을 지원하는 **백엔드 서버 및 데이터 파이프라인 시스템**입니다.
@@ -16,7 +18,7 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 | **정세빈** | **Frontend & UI** | 어플리케이션 프론트엔드 디자인 및 공간지도 UI 설계 | [6.1 주요 API 엔드포인트](#61-restful-api-일람), [6.3 실시간 WebSocket](#63-관제-계층-실시간-websocket-api) |
 | **이세이** | **Frontend & UI** | 어플리케이션 프론트엔드 연동 및 관제 인터페이스 구현 | [6.1 주요 API 엔드포인트](#61-restful-api-일람), [6.3 실시간 WebSocket](#63-관제-계층-실시간-websocket-api) |
 
-> 📄 **상세 API 명세서**: 더 자세한 요청/응답 JSON 필드 설명은 [`docs/api_specification.md`](docs/api_specification.md) 문서에서 확인하세요.
+> 📄 **상세 API 명세서**: 더 자세한 요청/응답 JSON 필드 설명은 [`docs/api_specification.md`](../docs/api_specification.md) 문서에서 확인하세요.
 
 ---
 
@@ -39,7 +41,7 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 현장 데이터는 **외장 SSD 세션 폴더**로만 서버에 들어옵니다. 현장 데이터를 받는 HTTP 수집 API는 없습니다.
 
 ```
-[임베디드: Jetson Orin + Orbbec Gemini 2]  (embedded 브랜치 edge/fire_vision)
+[임베디드: Jetson Orin + Orbbec Gemini 2]  (edge/fire_vision)
   ① SSD에 ROS2 bag 녹화 → ② extract-bag → 세션 폴더 (manifest.json + rgb/*.npy)
         │  SSD를 서버 노트북에 유선 연결
         ▼
@@ -107,7 +109,7 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 
 ### 6.2 [임베디드 → 서버] SSD 세션 인계 규격
 
-임베디드 `extract-bag` 결과 폴더를 그대로 서버에서 읽습니다. 상세 규격은 [`docs/api_specification.md` 3장](docs/api_specification.md)을 보세요.
+임베디드 `extract-bag` 결과 폴더를 그대로 서버에서 읽습니다. 규격의 유일한 기준은 공용 규격 문서 [`docs/contracts/ssd_session/`](../docs/contracts/ssd_session/README.md)입니다 (검사기·샘플 세션 포함).
 
 ```text
 <세션 폴더>/
@@ -117,6 +119,7 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 ```
 
 ```bash
+python ../docs/contracts/ssd_session/check_session.py E:/session_20261120_01   # 규격 검사
 python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --mission 1
 ```
 * 프레임을 1초 간격으로 골라 원본을 먼저 저장(Save-First)한 뒤 Gemma 3 4B로 분석합니다.
@@ -132,7 +135,7 @@ python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --missio
   * `LOCATION_UPDATE`: 대원/카메라 위치 갱신 (`x`, `y`, `z`, `frame_id`, `yaw`) — 위치 데이터 생성(임베디드 E1) 이후 사용, 현재 미발생
   * `AI_MARKER_ALERT`: 구조 대상(`PERSON_RESCUE`), 화점(`FIRE_HOTSPOT`), 통행 장애물(`OBSTACLE_HAZARD`) 탐지 시 마커·설명·탐지 박스(`detected_objects`) 전송
   * `ASSESSMENTS_IMPORTED`: SSD 가져오기로 새 분석 결과가 저장됨 (앱은 목록을 다시 조회)
-* 안드로이드 연동 상세: [`docs/api_specification.md` 9장](docs/api_specification.md)
+* 안드로이드 연동 상세: [`docs/api_specification.md` 9장](../docs/api_specification.md)
 
 ---
 
@@ -159,9 +162,12 @@ GitHub 저장소를 클론(`git clone`)한 후, 로컬 PC에서 백엔드 서버
 ---
 
 ### 7.1 저장소 클론 및 파이썬 가상환경(venv) 패키지 설치
-터미널(PowerShell 또는 명령 프롬프트)을 열고 프로젝트 폴더에서 아래 명령어를 순서대로 실행합니다:
+터미널(PowerShell 또는 명령 프롬프트)을 열고 저장소의 `server/` 폴더로 이동해 아래 명령어를 순서대로 실행합니다. 가상환경은 `server/.venv`에 만들며 임베디드(`edge/`)와 공유하지 않습니다:
 
 ```bash
+# 0. server 폴더로 이동
+cd server
+
 # 1. 가상환경 생성 (최초 1회)
 python -m venv .venv
 
@@ -231,7 +237,7 @@ Jetson·카메라 없이도 시험 세션을 만들어 전체 흐름을 확인�
 
 ### 방법 1: 시험 세션 만들어 가져오기
 1. **(사전 확인)** `mission_id: 1`이 `ACTIVE` 상태여야 합니다 (방법 2의 2번 참고).
-2. 시험 세션 생성:
+2. 시험 세션 생성 (또는 공용 샘플 `../docs/contracts/ssd_session/sample`을 바로 사용):
    ```bash
    # 실제 사진 폴더로 (사진 1장 = 1초 프레임) — Gemma 실제 성능 확인용
    python app/scripts/make_sample_fire_vision_session.py D:/test_session --images D:/photos

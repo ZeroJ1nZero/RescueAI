@@ -1,5 +1,9 @@
 # Fire Vision — Jetson Orin · Orbbec Gemini 2 프로토타입
 
+## 서버로 넘기는 SSD 세션 규격
+
+서버에 넘기는 `extract-bag` 결과 폴더는 공용 규격 [`docs/contracts/ssd_session/`](../../docs/contracts/ssd_session/README.md)을 따른다. 넘기기 전에 이 디렉터리에서 `python ../../docs/contracts/ssd_session/check_session.py <세션 폴더>`로 검사한다.
+
 ## 공간 데이터 수집·생성 서비스
 
 `fire-vision spatial`에 버튼/CLI 세션 제어, bounded 원본 기록·AI 처리, HDF5·JSON 검증/출력,
@@ -8,7 +12,7 @@
 필요하다. Open3D 경로는 RGB-D odometry이고 loop-closing SLAM은 아직 제공하지 않는다.
 아래의 기존 E0 명령과 실험 단계 차단은 그대로 유지한다.
 
-RescueAI의 `edge/fire_vision/`에 있는 독립 Python 프로젝트다. Jetson 보드 환경을 점검하고 RGB-D/IMU 공간 인지 실험을 준비한다. 백엔드의 `app/`·`requirements.txt`·가상환경과 분리해 설치한다. 아래 명령은 이 디렉터리에서 실행한다. **Gemini 2는 Orbbec 깊이 카메라**이며, Google Gemini API를 뜻하지 않는다.
+RescueAI의 `edge/fire_vision/`에 있는 독립 Python 프로젝트다. Jetson 보드 환경을 점검하고 RGB-D/IMU 공간 인지 실험을 준비한다. 서버(`server/`)의 코드·`requirements.txt`·가상환경과 분리해 설치하며, 서버 코드를 import하지 않는다. 아래 명령은 이 디렉터리에서 실행한다. **Gemini 2는 Orbbec 깊이 카메라**이며, Google Gemini API를 뜻하지 않는다.
 
 ## 보드에서 시작하기
 
@@ -54,7 +58,7 @@ python3.13 -m venv .venv
 env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q
 ```
 
-백엔드 설치는 RescueAI 루트의 기존 `requirements.txt`를 사용한다. 백엔드 `.venv`와 이 프로젝트 `.venv`를 공유하지 않는다. Jetson은 [환경 설정 안내](docs/jetson-gemini2-setup.md)의 시스템 Python·`--system-site-packages`·NumPy `<2` 제약을 사용한다. 이전 Conda 기반 실행 기록은 [과거 완료 보고서](docs/completion-report.md), 이번 이전 검증은 [RescueAI 이전 보고서](docs/rescueai-migration.md)에 기록한다.
+백엔드 설치는 RescueAI의 `server/requirements.txt`를 사용한다. 백엔드 `.venv`와 이 프로젝트 `.venv`를 공유하지 않는다. Jetson은 [환경 설정 안내](docs/jetson-gemini2-setup.md)의 시스템 Python·`--system-site-packages`·NumPy `<2` 제약을 사용한다. 이전 Conda 기반 실행 기록은 [과거 완료 보고서](docs/completion-report.md), 이번 이전 검증은 [RescueAI 이전 보고서](docs/rescueai-migration.md)에 기록한다.
 
 Orin에서는 먼저 시스템 Python으로 `environment`를 실행할 수 있도록 이 패키지 경로에서 실행하고 실제 환경을 조사한다. `environment` 자체는 표준 라이브러리만 사용한다. ROS 재생에는 **설치된 ROS와 같은 Python ABI**의 인터프리터, rclpy·sensor_msgs·geometry_msgs·rosgraph_msgs·tf2_ros가 필요하다. 현재 Python3.13 개발 환경이 rclpy와 호환된다고 가정하지 않는다. [공식 자료와 조건부 버전 후보](docs/official-sources.md)를 확인한다.
 

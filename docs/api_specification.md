@@ -36,7 +36,7 @@
 ### 담당 팀원별 참고 가이드
 - **임베디드 / 데이터 (신경준 님, rinaeshin 님)**: [3. SSD 세션 인계 규격](#3-임베디드--서버-ssd-세션-인계-규격) 및 [8.3 세션 가져오기](#83-임베디드-ssd-세션-가져오기import_fire_vision_sessionpy)
 - **인프라 / 클라우드 (공진영 님)**: [1. 시스템 데이터 흐름](#1-시스템-데이터-흐름-및-역할-분담-architecture-overview) 및 [8. 서버 실행·시험 가이드](#8-서버-실행-및-시험-가이드)
-- **안드로이드 / UI (정세빈 님, 이세이 님, Dies0101 님)**: [5. REST API](#5-서버--모바일-지도-앱-rest-api-명세), [6. WebSocket](#6-서버--모바일-지도-앱-실시간-websocket-명세), **[9. 안드로이드 앱 연동 가이드](#9-안드로이드-앱-연동-가이드-android-브랜치-기준)**
+- **안드로이드 / UI (정세빈 님, 이세이 님, Dies0101 님)**: [5. REST API](#5-서버--모바일-지도-앱-rest-api-명세), [6. WebSocket](#6-서버--모바일-지도-앱-실시간-websocket-명세), **[9. 안드로이드 앱 연동 가이드](#9-안드로이드-앱-연동-가이드-android-폴더-기준)**
 
 ---
 
@@ -62,32 +62,23 @@ X-Device-Key: rescue-edge-secret-key-01
 
 ## 3. [임베디드 → 서버] SSD 세션 인계 규격
 
-현장 데이터는 **HTTP API가 아니라 SSD 세션 폴더**로 서버에 들어옵니다. 서버는 임베디드 `edge/fire_vision`의 `extract-bag` 결과를 그대로 읽습니다.
+현장 데이터는 **HTTP API가 아니라 SSD 세션 폴더**로 서버에 들어옵니다. 서버는 임베디드 `edge/fire_vision`의 `extract-bag` 결과를 그대로 읽습니다. 두 파트는 서로의 코드 없이 공용 규격(3.1)으로만 맞춥니다.
 
-### 3.1 임베디드가 넘겨줄 것
+### 3.1 세션 폴더 규격 → [`contracts/ssd_session/`](contracts/ssd_session/README.md)
 
-```text
-<세션 폴더>/                         ← fire_vision extract-bag --out 으로 만든 폴더
-  manifest.json                      필수
-  calibration.json                   있으면 함께 (서버는 현재 참조만)
-  rgb/000000_<timestamp_ns>.npy      필수 — uint8, HxWx3, rgb8
-  depth/..., (accel·gyro는 manifest 안)  있으면 함께 (서버는 현재 미사용)
-```
+세션 폴더 규격(`manifest.json` + `rgb/*.npy`, 형식 `fire-vision-normalized-v1`)은 공용 규격 문서 **[`docs/contracts/ssd_session/README.md`](contracts/ssd_session/README.md)** 가 유일한 기준입니다. 같은 폴더에 다음이 있습니다.
 
-| 항목 | 서버가 요구하는 값 |
-| :--- | :--- |
-| `manifest.format` | `"fire-vision-normalized-v1"` |
-| `manifest.extraction.complete` | `true` (추출이 끝난 세션만) |
-| `manifest.streams.rgb[]` | `timestamp_ns`(0 이상 정수), `path`(세션 폴더 안 상대경로), `sha256`(있으면 검증) |
-| RGB 프레임 | `.npy`, `uint8`, `(H, W, 3)`, RGB 순서. 녹화 토픽 인코딩이 `rgb8`/`bgr8`이어야 `extract-bag`이 변환 가능 (압축 이미지 미지원) |
-| `manifest.streams.accel/gyro[]` | 있으면 각 프레임에 가장 가까운 원시값을 원본 기록에 함께 저장 |
+- `check_session.py`: 규격 검사기 (표준 라이브러리만 사용). 임베디드는 자기 출력을, 서버는 받은 세션을 검사합니다.
+- `sample/`: 규격에 맞는 합성 샘플 세션. 서버는 Jetson 없이 가져오기를 시험할 수 있습니다.
 
 ### 3.2 임베디드 작업 순서
 ```bash
 # Jetson: 녹화 (SSD 경로에 ROS2 bag 생성)
 bash jetson-setup.sh record /media/<user>/<SSD>/rec_20261120_01
-# 추출 (설정 파일의 topics를 Gemini 2 실제 토픽(/camera/...)으로 맞춘 뒤)
+# 추출 (edge/fire_vision/ 에서, 설정 파일의 topics를 Gemini 2 실제 토픽(/camera/...)으로 맞춘 뒤)
 python -m fire_vision extract-bag /media/<user>/<SSD>/rec_20261120_01 --config configs/<세션>.json --out /media/<user>/<SSD>/session_20261120_01
+# 규격 검사
+python ../../docs/contracts/ssd_session/check_session.py /media/<user>/<SSD>/session_20261120_01
 ```
 그다음 SSD를 서버 노트북에 연결하고 8.3의 가져오기를 실행합니다.
 
@@ -314,6 +305,8 @@ python -m fire_vision extract-bag /media/<user>/<SSD>/rec_20261120_01 --config c
 
 ## 8. 서버 실행 및 시험 가이드
 
+> 아래 명령은 모두 저장소의 **`server/` 폴더에서** 실행합니다 (`cd server`). `.env`도 `server/.env`에 둡니다.
+
 ### 8.1 백엔드 서버 실행 및 Swagger UI 공유 방법
 다른 팀원(같은 Wi-Fi/네트워크망)이 웹 브라우저에서 바로 API 문서를 보고 테스트할 수 있도록 `--host 0.0.0.0` 옵션으로 서버를 띄웁니다.
 
@@ -344,7 +337,7 @@ python -m fire_vision extract-bag /media/<user>/<SSD>/rec_20261120_01 --config c
 3장 규격의 세션 폴더를 서버에서 직접 읽습니다. 서버(uvicorn)가 꺼져 있어도 가져오기·분석은 됩니다(앱 실시간 푸시만 생략).
 
 ```bash
-# SSD를 노트북에 연결한 뒤 (프로젝트 루트에서)
+# SSD를 노트북에 연결한 뒤 (server/ 폴더에서)
 python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --mission 1
 # 옵션: --interval 2 (샘플링 간격 초, 기본 1) / --max-frames 10 / --save-only (저장만)
 #       --server http://<서버>:8000 (앱 푸시 대상) / --no-notify
@@ -371,13 +364,16 @@ python app/scripts/make_sample_fire_vision_session.py D:/test_session --images D
 python app/scripts/make_sample_fire_vision_session.py D:/test_session
 
 python app/scripts/import_fire_vision_session.py D:/test_session --mission 1
+
+# 바로 쓸 수 있는 공용 샘플 세션 (3.1)
+python app/scripts/import_fire_vision_session.py ../docs/contracts/ssd_session/sample --mission 1
 ```
 
 ---
 
-## 9. 안드로이드 앱 연동 가이드 (`android` 브랜치 기준)
+## 9. 안드로이드 앱 연동 가이드 (`android/` 폴더 기준)
 
-> 2026-11-16 `android` 브랜치(커밋 `648a94c`)와 서버 코드를 대조해 작성했습니다. 아래 JSON은 **서버가 실제로 보내는 형식**이며, 앱 DTO를 이 형식에 맞춰야 합니다.
+> 2026-11-16 `android` 브랜치(커밋 `648a94c`, 현재 `android/` 폴더)와 서버 코드를 대조해 작성했습니다. 아래 JSON은 **서버가 실제로 보내는 형식**이며, 앱 DTO를 이 형식에 맞춰야 합니다.
 
 ### 9.1 현재 연동 상태 요약
 
@@ -641,10 +637,11 @@ public static class DetectedObject {
   5. 관측 시각(`timestamp`)과 "세션 분석 결과"를 표시 (실시간 영상이 아님을 명확히)
 - 시험 데이터가 필요하면 8.4로 시험 세션을 만들어 가져오세요.
 
-### 9.10 저장소 구조 (main 병합 전 필수)
+### 9.10 저장소 구조
 
-- 안드로이드 모듈 폴더(`app/`)가 서버 Python 패키지(`app/`)와 같은 폴더에 섞여 있습니다. 안드로이드 프로젝트 전체를 **`android/` 하위 폴더**로 옮겨 주세요 (`android/app/`, `android/build.gradle.kts`, `android/settings.gradle.kts`, `android/gradle/` …).
-- `.gitignore`가 안드로이드용으로 교체되어 `.env`, `__pycache__`, `.venv`, `docs/*` 규칙이 빠졌습니다. **이대로 병합하면 DB 비밀번호가 든 `.env`가 GitHub에 올라갈 수 있습니다.** 원래 규칙을 되살리고 안드로이드 규칙을 `android/` 경로 기준으로 추가해 주세요.
+- (2026-12-02 완료) 안드로이드 프로젝트는 저장소의 **`android/` 폴더**로 옮겼습니다 (`android/app/`, `android/build.gradle.kts`, `android/settings.gradle.kts`, `android/gradle/` …). Android Studio에서는 `android/` 폴더를 프로젝트로 엽니다.
+- (2026-12-02 완료) `.gitignore`는 파트별로 나뉘었습니다: 안드로이드 규칙은 `android/.gitignore`, 서버의 `.env`·`__pycache__`·`.venv` 규칙은 `server/.gitignore`.
+- 서버 코드 없이 개발합니다. 서버와의 규격은 이 문서(5·6·9장)가 유일한 기준입니다.
 - 녹음 기능을 쓰지 않으므로 `RECORD_AUDIO` 권한은 제거를 권장합니다.
 
 
