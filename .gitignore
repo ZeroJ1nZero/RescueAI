@@ -1,33 +1,8 @@
-# Python Bytecode & Cache
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-
-# Virtual Environments
-.venv/
-venv/
-env/
-ENV/
-
-# Environment Variables & Secrets
-.env
-.env.*
-!.env.example
-
-# IDE & OS Files
-.vscode/
-.idea/
-*.swp
+# 저장소 공통 (OS 파일). 파트별 규칙은 server/.gitignore · edge/fire_vision/.gitignore · android/.gitignore 에 있습니다.
 .DS_Store
 Thumbs.db
 
-# Runtime / Local Draft Documents (Keep only docs/api_specification.md on GitHub)
+# 공용 문서 중 GitHub에 올리는 것: API 명세서와 공용 규격(contracts)만. 나머지 docs/ 는 로컬 기획 문서.
 docs/*
 !docs/api_specification.md
-
-# Dynamically Uploaded Static Files (Keep directory structure or sample snapshots if needed)
-static/snapshots/snapshot_m*_1*.jpg
-static/maps/*.glb
-static/maps/floorplans/*
-
+!docs/contracts/
