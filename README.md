@@ -4,13 +4,13 @@
 
 ## 저장소 구조
 
-저장소 하나, `main` 브랜치 하나에 **파트별 폴더 3개**가 있습니다. 각 폴더는 독립된 프로젝트입니다.
+저장소 하나, `main` 브랜치 하나에 **파트별 폴더 3개**를 둡니다 (`android/`는 안드로이드 담당자가 추가 예정). 각 폴더는 독립된 프로젝트입니다.
 
 ```text
 RescueAI/
   server/    서버 — FastAPI · MariaDB · Gemma 3 4B 분석 · SSD 세션 가져오기      → server/README.md
   edge/      임베디드 — Jetson Orin · Orbbec Gemini 2 · 녹화와 세션 추출 (fire_vision) → edge/fire_vision/README.md
-  android/   안드로이드 관제 앱 — Android Studio로 android/ 폴더를 연다
+  android/   안드로이드 관제 앱 (담당자가 추가 예정) — Android Studio로 android/ 폴더를 연다
   docs/      파트 사이의 공용 규격
     api_specification.md        서버 → 안드로이드 (REST · WebSocket)
     contracts/ssd_session/      임베디드 → 서버 (SSD 세션 폴더 규격 · 검사기 · 샘플 세션)
@@ -23,7 +23,7 @@ RescueAI/
 
 ## 파트 규칙
 
-1. **폴더 간 코드 import 금지.** 각 폴더는 자기 코드·의존성·가상환경만 사용합니다 (`server/.venv`, `edge/fire_vision/.venv`, Gradle).
+1. **폴더 간 코드 import 금지.** 각 폴더는 자기 코드·의존성·가상환경만 사용합니다 (`server/.venv`, `edge/fire_vision/.venv`, Gradle). `.gitignore`도 폴더마다 따로 둡니다 (`android/.gitignore` 포함).
 2. **파트 사이는 `docs/`의 공용 규격으로만 맞춥니다.** 다른 파트의 코드를 받지 않아도 규격·검사기·샘플로 혼자 확인하고 구현할 수 있습니다.
    - 임베디드: 자기 출력 검사 → `python ../../docs/contracts/ssd_session/check_session.py <세션 폴더>`
    - 서버: Jetson 없이 시험 → `python app/scripts/import_fire_vision_session.py ../docs/contracts/ssd_session/sample --mission 1`

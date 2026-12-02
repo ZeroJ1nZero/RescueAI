@@ -373,7 +373,7 @@ python app/scripts/import_fire_vision_session.py ../docs/contracts/ssd_session/s
 
 ## 9. 안드로이드 앱 연동 가이드 (`android/` 폴더 기준)
 
-> 2026-11-16 `android` 브랜치(커밋 `648a94c`, 현재 `android/` 폴더)와 서버 코드를 대조해 작성했습니다. 아래 JSON은 **서버가 실제로 보내는 형식**이며, 앱 DTO를 이 형식에 맞춰야 합니다.
+> 2026-11-16 `android` 브랜치(커밋 `648a94c`, 추가 후 `android/` 폴더)와 서버 코드를 대조해 작성했습니다. 아래 JSON은 **서버가 실제로 보내는 형식**이며, 앱 DTO를 이 형식에 맞춰야 합니다.
 
 ### 9.1 현재 연동 상태 요약
 
@@ -639,8 +639,8 @@ public static class DetectedObject {
 
 ### 9.10 저장소 구조
 
-- (2026-12-02 완료) 안드로이드 프로젝트는 저장소의 **`android/` 폴더**로 옮겼습니다 (`android/app/`, `android/build.gradle.kts`, `android/settings.gradle.kts`, `android/gradle/` …). Android Studio에서는 `android/` 폴더를 프로젝트로 엽니다.
-- (2026-12-02 완료) `.gitignore`는 파트별로 나뉘었습니다: 안드로이드 규칙은 `android/.gitignore`, 서버의 `.env`·`__pycache__`·`.venv` 규칙은 `server/.gitignore`.
+- 2026-12-02부터 저장소는 `server/` · `edge/` · `android/` 폴더로 나뉩니다. 안드로이드 프로젝트 전체를 **`android/` 폴더**에 넣어 주세요 (`android/app/`, `android/build.gradle.kts`, `android/settings.gradle.kts`, `android/gradle/` …). Android Studio에서는 `android/` 폴더를 프로젝트로 엽니다.
+- 안드로이드 `.gitignore`는 `android/.gitignore`에 둡니다. 루트 `.gitignore`는 바꾸지 않습니다 (서버의 `.env`·`.venv` 규칙은 `server/.gitignore`에 있음).
 - 서버 코드 없이 개발합니다. 서버와의 규격은 이 문서(5·6·9장)가 유일한 기준입니다.
 - 녹음 기능을 쓰지 않으므로 `RECORD_AUDIO` 권한은 제거를 권장합니다.
 
