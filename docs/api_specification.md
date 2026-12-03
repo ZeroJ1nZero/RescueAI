@@ -11,8 +11,8 @@
 
 ```text
 [임베디드: Jetson Orin + Orbbec Gemini 2]
-  ① jetson-setup.sh record   → SSD에 ROS2 bag 녹화 (RGB·깊이·IMU)
-  ② fire_vision extract-bag  → 세션 폴더 (manifest.json + rgb/*.npy)
+  ① fire-vision spatial serve → RGB·깊이·IMU 수집 (버튼으로 시작·종료)
+  ② SSD에 세션 폴더 기록      → session.h5 + map.json (map.json이 마지막에 생기면 완료)
         │  외장 SSD를 서버 노트북에 유선 연결
         ▼
 [서버: import_fire_vision_session.py]                       (서버 uvicorn과 별도 프로세스)
@@ -29,7 +29,7 @@
 
 | 담당 | 하는 일 | 주고받는 것 |
 | :--- | :--- | :--- |
-| 임베디드 | 녹화, `extract-bag`으로 세션 폴더 생성 | **세션 폴더** (3장 규격) |
+| 임베디드 | 공간 수집 서비스로 세션 폴더(session.h5 + map.json) 생성 | **세션 폴더** (3장 규격) |
 | 서버 | Save-First 저장, Gemma 분석, 저장·방송·조회 | DB, REST, WebSocket |
 | 안드로이드 | 로그인, 결과 조회·표시 | **REST·WebSocket** (5·6·9장). 데이터를 서버로 보내지 않음 |
 
@@ -62,40 +62,41 @@ X-Device-Key: rescue-edge-secret-key-01
 
 ## 3. [임베디드 → 서버] SSD 세션 인계 규격
 
-현장 데이터는 **HTTP API가 아니라 SSD 세션 폴더**로 서버에 들어옵니다. 서버는 임베디드 `edge/fire_vision`의 `extract-bag` 결과를 그대로 읽습니다. 두 파트는 서로의 코드 없이 공용 규격(3.1)으로만 맞춥니다.
+현장 데이터는 **HTTP API가 아니라 SSD 세션 폴더**로 서버에 들어옵니다. 서버는 임베디드 `edge/fire_vision` 공간 수집 서비스의 결과 폴더(`session.h5` + `map.json`)를 그대로 읽습니다. 두 파트는 서로의 코드 없이 공용 규격(3.1)으로만 맞춥니다.
 
 ### 3.1 세션 폴더 규격 → [`contracts/ssd_session/`](contracts/ssd_session/README.md)
 
-세션 폴더 규격(`manifest.json` + `rgb/*.npy`, 형식 `fire-vision-normalized-v1`)은 공용 규격 문서 **[`docs/contracts/ssd_session/README.md`](contracts/ssd_session/README.md)** 가 유일한 기준입니다. 같은 폴더에 다음이 있습니다.
+세션 폴더 규격(`session.h5` HDF5 v1.0.0 + `map.json` 1.0.0, 이전 `manifest.json` + `rgb/*.npy` 형식을 대체) 중 서버가 읽는 부분은 공용 규격 문서 **[`docs/contracts/ssd_session/README.md`](contracts/ssd_session/README.md)** 가 유일한 기준입니다. 같은 폴더에 다음이 있습니다.
 
-- `check_session.py`: 규격 검사기 (표준 라이브러리만 사용). 임베디드는 자기 출력을, 서버는 받은 세션을 검사합니다.
-- `sample/`: 규격에 맞는 합성 샘플 세션. 서버는 Jetson 없이 가져오기를 시험할 수 있습니다.
+- `check_session.py`: 규격 검사기 (map.json은 표준 라이브러리, session.h5 내부는 `h5py`가 있을 때). 임베디드는 자기 출력을, 서버는 받은 세션을 검사합니다.
+- `sample/`: 임베디드 예시 `examples/spatial-synthetic` 복사본(합성, 실측 아님). 서버는 Jetson 없이 가져오기를 시험할 수 있습니다.
 
 ### 3.2 임베디드 작업 순서
 ```bash
-# Jetson: 녹화 (SSD 경로에 ROS2 bag 생성)
-bash jetson-setup.sh record /media/<user>/<SSD>/rec_20261120_01
-# 추출 (edge/fire_vision/ 에서, 설정 파일의 topics를 Gemini 2 실제 토픽(/camera/...)으로 맞춘 뒤)
-python -m fire_vision extract-bag /media/<user>/<SSD>/rec_20261120_01 --config configs/<세션>.json --out /media/<user>/<SSD>/session_20261120_01
+# Jetson (edge/fire_vision/ 에서): 공간 수집 서비스 실행 → 세션마다 SSD에 <session_id>/ 폴더 생성
+fire-vision spatial serve --config /etc/rescueai/spatial.json
 # 규격 검사
-python ../../docs/contracts/ssd_session/check_session.py /media/<user>/<SSD>/session_20261120_01
+python ../../docs/contracts/ssd_session/check_session.py /mnt/rescue-ssd/rescue-sessions/<session_id>
 ```
 그다음 SSD를 서버 노트북에 연결하고 8.3의 가져오기를 실행합니다.
 
 ### 3.3 서버가 원본 기록(`raw_telemetry_logs.raw_payload`)에 남기는 것
 ```json
 {
-  "source_format": "fire-vision-normalized-v1",
-  "session_key": "c71f3026bc6990c2",
-  "session_dir": "E:\\session_20261120_01",
-  "frame_index": 15, "frame_id": 15,
-  "timestamp": 1763280001000, "timestamp_ns": 1763280001000000000,
-  "rgb_path": "rgb/000015_1763280001000000000.npy", "rgb_sha256": "…",
-  "width": 1280, "height": 800, "camera_frame_id": "camera_color_optical_frame",
-  "imu_raw": { "accel": {"value": [0.1, -9.8, 0.2], "timestamp_ns": 1763280001000000000, "dt_ms": 0.0}, "gyro": { … } }
+  "source_format": "rescueai-spatial-h5-1.0.0",
+  "session_key": "20261117T020739-371ecd3efa2f",
+  "session_dir": "E:\rescue-sessions\20261117T020739-371ecd3efa2f",
+  "result_revision": 1, "session_status": "partial", "synthetic": true,
+  "hdf5_sha256": "0b4b46ff…",
+  "frame_index": 15, "frame_id": 15, "camera_frame_id": 15,
+  "time_us": 1001000, "timestamp": 1794881260001, "timestamp_basis": "session_id_utc_start",
+  "width": 64, "height": 48,
+  "imu_raw": { "accel": {"value": [0.0, 9.80665, 0.0], "time_us": 1000000, "dt_ms": -1.0}, "gyro": { … } }
 }
 ```
-- `session_key`는 `manifest.json`의 해시입니다. 같은 세션을 다시 넣어도 이미 저장된 프레임은 건너뜁니다.
+- `session_key`는 `map.json`의 `session_id`입니다. 같은 세션을 다시 넣어도 이미 저장된 프레임(`frame_index`)은 건너뛰고, 다른 작전으로 이미 가져온 세션은 거부합니다.
+- `timestamp`(Unix ms) = `session_id` 앞부분의 UTC 시작 시각 + `time_us`. 그 형식이 아니면 `session.h5` 수정 시각 기준이며 `timestamp_basis`로 구분합니다.
+- 지도 좌표·물체 위치(`map.json objects`, `/derived/*`)는 아직 사용하지 않습니다.
 
 > **화면상 위치(Screen Coords) ≠ 실제 공간 좌표(World Coords)**: 임베디드 E1(SLAM)이 구현되어 위치가 생기기 전까지 탐지 좌표는 프레임 픽셀값입니다. 이동 궤적(`sensor_logs`)도 만들지 않습니다.
 
@@ -338,19 +339,19 @@ python ../../docs/contracts/ssd_session/check_session.py /media/<user>/<SSD>/ses
 
 ```bash
 # SSD를 노트북에 연결한 뒤 (server/ 폴더에서)
-python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --mission 1
-# 옵션: --interval 2 (샘플링 간격 초, 기본 1) / --max-frames 10 / --save-only (저장만)
+python app/scripts/import_fire_vision_session.py E:/rescue-sessions/<session_id> --mission 1
+# 옵션: --interval 2 (샘플링 간격 초, 기본 1) / --max-frames 10 / --save-only (저장만) / --no-hash (sha256 재계산 생략)
 #       --server http://<서버>:8000 (앱 푸시 대상) / --no-notify
 ```
 
 | 단계 | 내용 |
 | :--- | :--- |
-| 1. Save-First | 목표 시각(0, 1, 2…초)에 가장 가까운 RGB 프레임을 골라 해시 검증 → JPEG(`static/snapshots/`) 저장 → 원본 메타(3.3)를 `raw_telemetry_logs`에 **프레임마다 즉시 커밋** (`is_processed=false`) |
+| 1. Save-First | `map.json` 검증(status≠failed, session.h5 크기·sha256 일치) → 목표 시각(0, 1, 2…초)에 가장 가까운 RGB 프레임을 골라 JPEG(`static/snapshots/`) 저장 → 원본 메타(3.3)를 `raw_telemetry_logs`에 **프레임마다 즉시 커밋** (`is_processed=false`) |
 | 2. 분석 | 미처리 프레임을 Gemma 3 4B로 분석(4장) → `ai_assessments`, `detection_events` 저장 |
 | 3. 앱 푸시 | 결과가 확정될 때마다 `POST /missions/{id}/notify/assessments` → 서버가 `AI_MARKER_ALERT`·`ASSESSMENTS_IMPORTED` 방송 (6·9.7장) |
 
 - **Gemma 미연결 시**: 1단계만 수행하고 원본을 미처리로 남깁니다(가짜 결과 생성 안 함). Gemma를 켠 뒤 같은 명령을 다시 실행하면 분석만 이어서 합니다.
-- **중복 방지**: 같은 세션을 다시 넣어도 이미 저장된 프레임은 건너뜁니다.
+- **중복 방지**: 같은 `session_id`를 다시 넣어도 이미 저장된 프레임은 건너뜁니다. 다른 작전으로 이미 가져온 세션은 거부합니다.
 - **서버 꺼짐·키 오류**: 경고만 출력하고 분석·저장은 계속합니다. 앱은 `/map-state` 새로고침으로 확인합니다.
 - **Gemma 준비**: Ollama 설치 → `ollama pull gemma3:4b` → `.env`에 `GEMMA_API_URL=http://127.0.0.1:11434/api/generate` (GPU 8GB에서 프레임당 약 9초, 첫 로드 약 70초)
 
@@ -359,11 +360,11 @@ python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --missio
 
 ```bash
 # 실제 사진 폴더로 (사진 1장 = 1초 프레임, Gemma 실제 성능 확인용)
-python app/scripts/make_sample_fire_vision_session.py D:/test_session --images D:/photos
+python app/scripts/make_sample_fire_vision_session.py D:/test_sessions --images D:/photos
 # 사진 없이 합성 영상 (5초, 15fps, 이동하는 주황 사각형 — 동작 확인용)
-python app/scripts/make_sample_fire_vision_session.py D:/test_session
+python app/scripts/make_sample_fire_vision_session.py D:/test_sessions
 
-python app/scripts/import_fire_vision_session.py D:/test_session --mission 1
+python app/scripts/import_fire_vision_session.py D:/test_sessions/<session_id> --mission 1
 
 # 바로 쓸 수 있는 공용 샘플 세션 (3.1)
 python app/scripts/import_fire_vision_session.py ../docs/contracts/ssd_session/sample --mission 1
