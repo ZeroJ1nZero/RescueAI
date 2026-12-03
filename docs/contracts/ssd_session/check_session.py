@@ -1,10 +1,11 @@
 """
-SSD 세션 폴더 규격 검사기 (session.h5 HDF5 v1.0.0 + map.json 1.0.0)
+SSD 세션 폴더 규격 검사기 (session.h5 HDF5 v1.0.0/v1.1.0 + map.json 1.0.0/1.1.0)
 
 임베디드 → 서버로 넘기는 세션 폴더가 README.md의 규격 중 **서버가 읽는 부분**을 지키는지 검사합니다.
   - map.json 검사: 표준 라이브러리만 사용 (Python 3.10+)
   - session.h5 내부 검사: h5py·numpy가 있을 때만 수행 (서버 가상환경에는 있음). 없으면 건너뛰었다고 표시
-지도·물체 위치(objects, /derived/*, /map/*)는 서버가 쓰지 않으므로 검사하지 않습니다.
+v1.1.0 확장(플랫폼 경로 /derived/platform_poses, 레이더 /raw/radar·/map/radar_points)은 서버가 지도로 쓰므로 검사합니다.
+카메라 기준 물체 위치(objects, /derived/observations, /map/points)는 서버가 쓰지 않으므로 검사하지 않습니다.
 map.json 전체 스키마 검증은 임베디드의 map.schema.json / Reader 몫입니다.
 
   python check_session.py <세션 폴더>            # 규격 검사
@@ -19,7 +20,7 @@ import json
 import sys
 from pathlib import Path
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSIONS = ("1.0.0", "1.1.0")
 SHA_HEX = set("0123456789abcdef")
 
 
@@ -48,8 +49,16 @@ def check_map(root: Path, verify_hash: bool):
     if not isinstance(m, dict):
         return ["map.json 최상위가 객체가 아닙니다"], None, None
 
-    if m.get("schema_version") != SCHEMA_VERSION:
-        err(f"schema_version이 {SCHEMA_VERSION!r}가 아닙니다: {m.get('schema_version')!r}")
+    if m.get("schema_version") not in SCHEMA_VERSIONS:
+        err(f"schema_version이 {'/'.join(SCHEMA_VERSIONS)} 중 하나가 아닙니다: {m.get('schema_version')!r}")
+    src = m.get("source")
+    if src is not None:
+        if m.get("schema_version") != "1.1.0":
+            err("source는 schema_version 1.1.0부터 쓸 수 있습니다")
+        elif not isinstance(src, dict) or src.get("kind") not in ("onboard_sensors", "public_dataset")                 or not src.get("name") or not src.get("device_note"):
+            err("source에 kind(onboard_sensors/public_dataset)·name·device_note가 필요합니다")
+        elif src["kind"] == "public_dataset" and (not src.get("license") or not src.get("url")):
+            err("공개 데이터셋(source.kind=public_dataset)은 license와 url이 필요합니다 (출처 표기)")
     if not isinstance(m.get("session_id"), str) or not m["session_id"]:
         err("session_id가 비어 있지 않은 문자열이 아닙니다")
     if m.get("status") not in ("complete", "partial", "failed"):
@@ -137,7 +146,42 @@ def check_h5(path: Path):
                 err(f"/raw/imu/{k}/time_us가 시간순이 아닙니다")
             imu_counts.append(f"{k} {d.shape[0]}개")
         summary = f"RGB {n}프레임 {data.shape[2]}x{data.shape[1]}, " + ", ".join(imu_counts)
+        summary += check_extension(f, err, np)
     return errors, summary
+
+
+def check_extension(f, err, np) -> str:
+    """v1.1.0 확장: 플랫폼 경로·레이더 점군 (있을 때만)"""
+    notes = []
+    if "/derived/platform_poses" in f:
+        rows = f["/derived/platform_poses"][:]
+        need = {"time_us", "submap_id", "status", "T_map_from_base", "source"}
+        if rows.dtype.names is None or not need <= set(rows.dtype.names):
+            err(f"/derived/platform_poses 필드가 {sorted(need)}가 아닙니다")
+        else:
+            if len(rows) > 1 and np.any(np.diff(rows["time_us"]) <= 0):
+                err("/derived/platform_poses/time_us가 엄격한 시간순이 아닙니다")
+            tracked = np.array([s == b"tracked" for s in rows["status"]], bool)
+            if tracked.any() and not np.isfinite(rows["T_map_from_base"][tracked]).all():
+                err("tracked 플랫폼 자세에 NaN/Inf가 있습니다")
+            notes.append(f"플랫폼 경로 {int(tracked.sum())}점")
+    if "/map/radar_points/positions" in f:
+        pos = f["/map/radar_points/positions"]
+        if pos.dtype != np.float32 or pos.ndim != 2 or pos.shape[1] != 3:
+            err(f"/map/radar_points/positions가 float32 [Q,3]이 아닙니다: {pos.dtype}, {pos.shape}")
+        else:
+            for name in ("submap_id", "scan_index", "point_index", "intensity"):
+                d = f.get(f"/map/radar_points/{name}")
+                if d is None or d.shape != (pos.shape[0],):
+                    err(f"/map/radar_points/{name}가 없거나 길이가 positions와 다릅니다")
+            for i in range(0, pos.shape[0], 262144):
+                if not np.isfinite(pos[i:i + 262144]).all():
+                    err("/map/radar_points/positions에 NaN/Inf가 있습니다")
+                    break
+            if "/raw/radar/scans" not in f or "/derived/platform_poses" not in f:
+                err("/map/radar_points에는 /raw/radar/scans와 /derived/platform_poses가 함께 있어야 합니다")
+            notes.append(f"레이더 지도 점 {pos.shape[0]}개")
+    return (", " + ", ".join(notes)) if notes else ""
 
 
 def main() -> int:
