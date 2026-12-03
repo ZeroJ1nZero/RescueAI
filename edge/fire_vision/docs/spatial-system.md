@@ -200,6 +200,43 @@ HDF5의 유효하지 않은 수치는 NaN 및 상태 필드로 구별하고, JSO
 S96/S128 등 문자열은 최대 길이가 UTF-8 바이트 수이며 한글도 저장한다. 클래스는 시작 전
 128바이트 제한을 검사한다. 모델 해시와 설정/보정 해시·런타임 환경은 `/meta/json`에 보존한다.
 
+## HDF5 v1.1.0 확장 (플랫폼 경로·레이더)
+
+v1.1.0은 v1.0.0의 모든 데이터셋을 그대로 두고 다음만 **추가**한다. 현재 Gemini 2 수집 경로(`RawRecorder`/`Exporter`)는
+계속 v1.0.0을 쓰며, v1.1.0은 레이더가 있는 세션(현재는 UPO 공개 데이터 변환기)이 쓴다. Reader는 두 버전을 모두 검증한다.
+구현과 검증: `fire_vision/spatial/extension.py`, 변환기: `fire_vision/spatial/upo.py`.
+
+| 경로 | dtype / shape / 의미 |
+|---|---|
+| `/derived/platform_poses` | compound `[M]`: time_us/submap_id int64, status S48, T_map_from_base float64[4,4], source S48. 엄격한 시간순 |
+| `/raw/radar/sensors_json` | UTF-8 scalar: index/name/topic/frame_id/model/base_frame/T_base_from_sensor |
+| `/raw/radar/scans` | compound `[S]`: sensor_index/time_us/sensor_timestamp/host_monotonic_ns/point_start/point_count int64 |
+| `/raw/radar/points/{positions,intensity,velocity}` | float32 `[P,3]`/`[P]`/`[P]`; 센서 좌표 원본, 없는 값 NaN |
+| `/map/radar_points/{positions,scan_index,point_index,submap_id,intensity}` | 세션 map_local 좌표 점과 원본 참조 |
+
+- 세션 지도 원점은 세션 시작 시점의 플랫폼 자세(진입 지점)다. map_local 축 규약은 v1.0.0과 같다.
+- `p_map = T_map_from_base(t_scan) @ T_base_from_sensor @ p_sensor`. `T_map_from_base(t)`는 앞뒤 tracked 자세의
+  선형(이동)·slerp(회전) 보간이며 간격이 0.2 s를 넘으면 그 스캔은 지도에서 제외한다. Reader는 표본 점을 같은 함수로 재계산한다.
+- map.json 1.1.0: `submaps[].origin_pose_dataset`, `datasets`의 `platform_trajectory`/`radar_scans`/`radar_points`/
+  `radar_point_submap_id`, `source`(kind/name/device_note, 공개 데이터면 url/license/citation). 1.0.0에는 넣을 수 없다.
+- GPS·건물 외곽선 정렬은 이 파일에 넣지 않는다(서버가 별도 보관).
+
+### 공개 데이터 변환: UPO "Into the smoke"
+
+https://robotics.upo.es/datasets/smoke (CC BY-NC-SA 3.0, 비상업·출처 표기). IWR6843 AOP 레이더·USB RGB·바퀴 오도메트리를
+가진 지상 로봇의 인공 연기 실험 ROS1 bag이다. Gemini 2 데이터가 아니고 깊이·카메라 IMU가 없으므로 결과는 항상 partial이다.
+
+```bash
+.venv/bin/python -m fire_vision spatial import-upo experiment_7.bag --out results/upo   # --color-hz 2 --max-seconds 30
+.venv/bin/fire-vision spatial inspect results/upo/SESSION_ID/map.json
+```
+
+- RGB: `/usb_cam_front/image_flipped/compressed`를 JPEG 해제 후 `--color-hz`(기본 2)로 줄여 저장.
+- 경로: `/odom`(바퀴 오도메트리)을 첫 자세 기준으로 다시 표현. loop closure 없음.
+- 레이더: `*/radar_scan_pcl` 전부. 장착 위치는 `/tf_static`과, UPO가 `/tf`로 반복 발행하는 **녹화 내내 변하지 않은** 변환(1 mm 이내)에서 구한다.
+- 시간: ROS header stamp − bag 시작 시각. `session_id` = bag 시작 UTC 시각 + bag 이름·크기 해시.
+- Windows 노트북에서도 실행된다(장치 모듈은 `record/serve/replay`에서만 import).
+
 ## JSON과 다음 시스템 Reader
 
 `map.json`에는 schema_version/session_id/result_revision/status, HDF5 상대 경로·크기·SHA-256,

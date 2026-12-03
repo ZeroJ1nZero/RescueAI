@@ -8,7 +8,9 @@
 
 `fire-vision spatial`에 버튼/CLI 세션 제어, bounded 원본 기록·AI 처리, HDF5·JSON 검증/출력,
 합성·재생 입력과 Reader API를 추가했다. [설치·실행·서비스·데이터 규격](docs/spatial-system.md)과
-[검증 보고서](docs/spatial-verification.md)를 참고한다. 실제 Gemini 2 획득·TensorRT·GPIO는 보드 검증이
+[검증 보고서](docs/spatial-verification.md)를 참고한다.
+레이더·플랫폼 경로를 담는 HDF5 v1.1.0 확장과 공개 연기·레이더 데이터(UPO "Into the smoke", CC BY-NC-SA 3.0) 변환기
+`fire-vision spatial import-upo`는 [spatial-system.md의 v1.1.0 절](docs/spatial-system.md#hdf5-v110-확장-플랫폼-경로레이더)을 참고한다. 실제 Gemini 2 획득·TensorRT·GPIO는 보드 검증이
 필요하다. Open3D 경로는 RGB-D odometry이고 loop-closing SLAM은 아직 제공하지 않는다.
 아래의 기존 E0 명령과 실험 단계 차단은 그대로 유지한다.
 
