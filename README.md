@@ -17,7 +17,7 @@ RescueAI/
 ```
 
 ```text
-[edge]  녹화 → extract-bag → SSD 세션 폴더 ──(SSD)──▶ [server]  가져오기 · 분석 · 저장 ──(REST/WebSocket)──▶ [android]  조회·표시
+[edge]  공간 수집 → SSD 세션 폴더(session.h5 + map.json) ──(SSD)──▶ [server]  가져오기 · 분석 · 저장 ──(REST/WebSocket)──▶ [android]  조회·표시
                      규격: docs/contracts/ssd_session/                      규격: docs/api_specification.md
 ```
 
