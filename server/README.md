@@ -42,7 +42,7 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 
 ```
 [임베디드: Jetson Orin + Orbbec Gemini 2]  (edge/fire_vision)
-  ① SSD에 ROS2 bag 녹화 → ② extract-bag → 세션 폴더 (manifest.json + rgb/*.npy)
+  ① 공간 수집 서비스(fire-vision spatial serve) → ② SSD 세션 폴더 (session.h5 + map.json)
         │  SSD를 서버 노트북에 유선 연결
         ▼
 [서버: app/scripts/import_fire_vision_session.py]
@@ -109,21 +109,21 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 
 ### 6.2 [임베디드 → 서버] SSD 세션 인계 규격
 
-임베디드 `extract-bag` 결과 폴더를 그대로 서버에서 읽습니다. 규격의 유일한 기준은 공용 규격 문서 [`docs/contracts/ssd_session/`](../docs/contracts/ssd_session/README.md)입니다 (검사기·샘플 세션 포함).
+임베디드 공간 수집 서비스가 SSD에 만든 세션 폴더를 그대로 서버에서 읽습니다. 서버가 읽는 부분의 기준은 공용 규격 문서 [`docs/contracts/ssd_session/`](../docs/contracts/ssd_session/README.md)입니다 (검사기·샘플 세션 포함).
 
 ```text
-<세션 폴더>/
-  manifest.json               format = "fire-vision-normalized-v1", extraction.complete = true
-  rgb/000000_<timestamp_ns>.npy   uint8 (H, W, 3) RGB
-  calibration.json            (있으면 함께)
+<세션 폴더>/                  (폴더 이름 = session_id)
+  map.json     준비 신호·검증: schema_version 1.0.0, session_id, status(failed 거부), hdf5{path,size_bytes,sha256}
+  session.h5   /raw/color/data uint8 [N,H,W,3] RGB, /raw/color/time_us, /raw/imu/{accel,gyro}
 ```
 
 ```bash
-python ../docs/contracts/ssd_session/check_session.py E:/session_20261120_01   # 규격 검사
-python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --mission 1
+python ../docs/contracts/ssd_session/check_session.py E:/rescue-sessions/<session_id>   # 규격 검사
+python app/scripts/import_fire_vision_session.py E:/rescue-sessions/<session_id> --mission 1
 ```
 * 프레임을 1초 간격으로 골라 원본을 먼저 저장(Save-First)한 뒤 Gemma 3 4B로 분석합니다.
-* Gemma가 꺼져 있으면 원본만 저장하고, 나중에 같은 명령으로 분석만 이어서 합니다. 같은 세션을 다시 넣어도 중복 저장하지 않습니다.
+* Gemma가 꺼져 있으면 원본만 저장하고, 나중에 같은 명령으로 분석만 이어서 합니다. 같은 `session_id`를 다시 넣어도 중복 저장하지 않으며, 다른 작전으로 이미 가져온 세션은 거부합니다.
+* 지도 좌표·물체 위치(`map.json objects`, `/derived/*`)는 아직 사용하지 않습니다.
 * 탐지 좌표는 위치 데이터가 생기기 전까지 **프레임 픽셀값**입니다(실제 공간 좌표 아님).
 
 ---
@@ -240,13 +240,13 @@ Jetson·카메라 없이도 시험 세션을 만들어 전체 흐름을 확인�
 2. 시험 세션 생성 (또는 공용 샘플 `../docs/contracts/ssd_session/sample`을 바로 사용):
    ```bash
    # 실제 사진 폴더로 (사진 1장 = 1초 프레임) — Gemma 실제 성능 확인용
-   python app/scripts/make_sample_fire_vision_session.py D:/test_session --images D:/photos
+   python app/scripts/make_sample_fire_vision_session.py D:/test_sessions --images D:/photos
    # 사진 없이 합성 영상 — 동작 확인용
-   python app/scripts/make_sample_fire_vision_session.py D:/test_session
+   python app/scripts/make_sample_fire_vision_session.py D:/test_sessions
    ```
-3. 가져오기 (서버가 켜져 있으면 접속 중인 앱에 실시간 푸시):
+3. 가져오기 (생성 출력에 표시된 `<session_id>` 폴더 지정. 서버가 켜져 있으면 접속 중인 앱에 실시간 푸시):
    ```bash
-   python app/scripts/import_fire_vision_session.py D:/test_session --mission 1
+   python app/scripts/import_fire_vision_session.py D:/test_sessions/<session_id> --mission 1
    ```
 4. 실행 출력 예시:
    ```text
