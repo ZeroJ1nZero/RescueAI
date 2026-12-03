@@ -13,7 +13,7 @@ Save-First 원칙으로 서버 DB에 등록하고, 서버의 Gemma 3 4B로 프�
 map.json은 준비 신호·검증으로만 씁니다.
   - status가 failed이면 거부, hdf5.sha256이 실제 session.h5와 다르면 거부
   - session_id로 세션을 식별 → 같은 세션을 다시 넣어도 이미 저장된 프레임은 다시 저장하지 않음
-  - 지도·물체 위치(objects, /derived/*)는 이번 단계에서 사용하지 않음
+  - 경로·레이더 점군은 session_map_importer가 따로 저장 (임베디드 탐지 objects는 사용하지 않음)
 
 [1단계: Save-First 저장]  Gemma와 무관하게 먼저 끝냄
   - RGB 프레임을 interval 간격으로 골라 JPEG로 저장(static/snapshots/)
@@ -56,8 +56,8 @@ from app.models.raw_telemetry import RawTelemetryLog
 from app.schemas.telemetry import DetectedObjectItem, RawTelemetryIngest
 from app.services.ai_assessor import ai_assessor
 
-SOURCE_FORMAT = "rescueai-spatial-h5-1.0.0"
-MAP_SCHEMA_VERSION = "1.0.0"
+SOURCE_FORMAT = "rescueai-spatial-h5"  # + map.json schema_version
+MAP_SCHEMA_VERSIONS = ("1.0.0", "1.1.0")  # 1.1.0 = 1.0.0 + 플랫폼 경로·레이더 점군 (추가만)
 SNAPSHOT_DIR = Path("static/snapshots")
 GEMMA_MAX_SIDE = 896          # Gemma 3 비전 입력 해상도
 OBJECT_CLASSES = ("person", "fire", "smoke", "obstacle", "door", "stairs", "fire_extinguisher", "other")
@@ -114,8 +114,8 @@ def load_session(session_dir: str, verify_hash: bool = True) -> FireVisionSessio
     manifest = json.loads(map_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
     if not isinstance(manifest, dict):
         raise ValueError("map.json 최상위가 객체가 아닙니다")
-    if manifest.get("schema_version") != MAP_SCHEMA_VERSION:
-        raise ValueError(f"지원하지 않는 map.json 버전입니다: {manifest.get('schema_version')} (필요: {MAP_SCHEMA_VERSION})")
+    if manifest.get("schema_version") not in MAP_SCHEMA_VERSIONS:
+        raise ValueError(f"지원하지 않는 map.json 버전입니다: {manifest.get('schema_version')} (지원: {', '.join(MAP_SCHEMA_VERSIONS)})")
     session_id = manifest.get("session_id")
     if not isinstance(session_id, str) or not session_id:
         raise ValueError("map.json에 session_id가 없습니다")
@@ -163,6 +163,12 @@ def load_session(session_dir: str, verify_hash: bool = True) -> FireVisionSessio
     return FireVisionSession(root=root, session_key=session_id, manifest=manifest, h5_path=h5_path,
                              color_time_us=[int(t) for t in times], frame_shape=shape,
                              base_ms=base_ms, timestamp_basis=basis)
+
+
+def _source_summary(manifest: Dict[str, Any]) -> Dict[str, Any]:
+    src = manifest.get("source") or {}
+    return {"kind": src.get("kind", "onboard_sensors"), "name": src.get("name"), "license": src.get("license"),
+            "url": src.get("url"), "device_note": src.get("device_note")}
 
 
 def sample_frames(stamps_us: List[int], interval_s: float, max_frames: Optional[int]) -> List[int]:
@@ -259,11 +265,14 @@ def save_first(db: Session, mission: Mission, session: FireVisionSession,
 
             payload = {
                 "source_format": SOURCE_FORMAT,
+                "schema_version": session.manifest.get("schema_version"),
                 "session_key": session.session_key,
                 "session_dir": str(session.root),
                 "result_revision": session.manifest.get("result_revision"),
                 "session_status": session.manifest.get("status"),
                 "synthetic": session.manifest.get("synthetic"),
+                # 공개 데이터셋이면 출처·라이선스·장비 차이(예: Gemini 2 데이터 아님)를 원본 기록에 함께 남김
+                "data_source": _source_summary(session.manifest),
                 "hdf5_sha256": (session.manifest.get("hdf5") or {}).get("sha256"),
                 "frame_index": idx,
                 "frame_id": idx,

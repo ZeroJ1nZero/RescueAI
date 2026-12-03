@@ -1,5 +1,7 @@
 import os
+from pathlib import Path
 from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
@@ -44,6 +46,16 @@ def root():
         "environment": settings.ENVIRONMENT,
         "security_level": "GOVERNMENT_TACTICAL"
     }
+
+
+_PREVIEW_HTML = Path(__file__).parent / "preview" / "session_map.html"
+
+
+@app.get("/preview/session-map", response_class=HTMLResponse, tags=["웹 미리보기"],
+         summary="세션 지도 웹 미리보기 (경로·레이더 점군)")
+def session_map_preview():
+    """데이터 없이 화면만 돌려줌. 페이지에서 로그인한 뒤 /api/v1/missions/{id}/session-maps를 호출해 그림."""
+    return HTMLResponse(_PREVIEW_HTML.read_text(encoding="utf-8"))
 
 
 @app.get("/health", tags=["시스템 상태"])

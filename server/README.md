@@ -104,6 +104,10 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 | `GET` | `/api/v1/missions/{id}/map-state` | **[관제 UI용]** 실내 지도 초기화 데이터(위치, 궤적, 위험 마커) 통합 조회 | `Authorization: Bearer <JWT>` |
 | `GET` | `/api/v1/missions/{id}/ai-assessments` | **[관제 UI용]** Gemma 3 4B 프레임 분석 이력 타임라인 조회 | `Authorization: Bearer <JWT>` |
 | `GET` | `/api/v1/missions/{id}/replay` | **[관제 UI용]** 사후 세션 궤적 및 탐지 이벤트 전체 조회 | `Authorization: Bearer <JWT>` |
+| `GET` | `/api/v1/missions/{id}/session-maps` | **[관제 UI용]** 세션 지도 목록 (경로·레이더 점군 요약, 데이터 출처) | `Authorization: Bearer <JWT>` |
+| `GET` | `/api/v1/missions/{id}/session-maps/{map_id}` | **[관제 UI용]** 이동 경로 + 레이더 점군 (세션 좌표, 진입 지점 원점 m) | `Authorization: Bearer <JWT>` |
+| `GET` | `/api/v1/missions/{id}/session-maps/{map_id}/alignment` | 건물 외곽선 정렬 정보 (현재 `unset`, 자리만) | `Authorization: Bearer <JWT>` |
+| `GET` | `/preview/session-map` | 세션 지도 웹 미리보기 (페이지에서 로그인) | 없음 (데이터는 API 인증) |
 
 ---
 
@@ -113,7 +117,7 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 
 ```text
 <세션 폴더>/                  (폴더 이름 = session_id)
-  map.json     준비 신호·검증: schema_version 1.0.0, session_id, status(failed 거부), hdf5{path,size_bytes,sha256}
+  map.json     준비 신호·검증: schema_version 1.0.0/1.1.0, session_id, status(failed 거부), hdf5{path,size_bytes,sha256}
   session.h5   /raw/color/data uint8 [N,H,W,3] RGB, /raw/color/time_us, /raw/imu/{accel,gyro}
 ```
 
@@ -123,7 +127,9 @@ python app/scripts/import_fire_vision_session.py E:/rescue-sessions/<session_id>
 ```
 * 프레임을 1초 간격으로 골라 원본을 먼저 저장(Save-First)한 뒤 Gemma 3 4B로 분석합니다.
 * Gemma가 꺼져 있으면 원본만 저장하고, 나중에 같은 명령으로 분석만 이어서 합니다. 같은 `session_id`를 다시 넣어도 중복 저장하지 않으며, 다른 작전으로 이미 가져온 세션은 거부합니다.
-* 지도 좌표·물체 위치(`map.json objects`, `/derived/*`)는 아직 사용하지 않습니다.
+* 이동 경로(`/derived/platform_poses` 또는 카메라 자세)와 레이더 점군(`/map/radar_points`, v1.1.0)을 **세션 좌표 그대로** `session_maps`·`session_trajectory_points`·`session_map_points`에 저장합니다(레이더는 0.1 m 격자, `--radar-voxel`로 변경, `--skip-map`으로 생략). 건물 외곽선 정렬용 `session_map_alignments`는 자리만 있습니다.
+* 새 테이블은 `python app/scripts/init_db.py`(create_all)로 생깁니다. 물체 위치(`map.json objects`)는 사용하지 않습니다.
+* 공개 데이터(UPO 연기·레이더)로 시험하는 방법: 공용 규격 README 6.4절
 * 탐지 좌표는 위치 데이터가 생기기 전까지 **프레임 픽셀값**입니다(실제 공간 좌표 아님).
 
 ---
