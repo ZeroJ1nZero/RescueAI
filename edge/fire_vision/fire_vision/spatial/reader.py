@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 from ..object_projection import rigid_matrix
 from .geometry import AXIS_MAP_FROM_OPTICAL
 from .storage import PAIR, DETECTION, POSE, OBSERVATION, decode, sha256
+from .extension import EXTENSION_DATASETS, validate_extension
 
 
 def _finite_json(value):
@@ -37,6 +38,10 @@ def validate_manifest(data):
         raise ValueError('initial axis transform does not match coordinate contract')
     if data['synthetic'] and data['status']=='complete':
         raise ValueError('synthetic data cannot be declared complete measured mapping')
+    if data['schema_version']=='1.0.0':
+        extra=set(data['datasets'])-{'points','point_colors','point_pose_index','point_submap_id','trajectory','observations'}
+        if extra or 'source' in data or any('origin_pose_dataset' in s for s in data['submaps']):
+            raise ValueError('v1.1.0 extension fields require schema_version 1.1.0')
     ids=[s['id'] for s in data['submaps']]
     if len(set(ids))!=len(ids):
         raise ValueError('duplicate submap id')
@@ -207,12 +212,14 @@ def validate_hdf5(h5,result):
                     raise ValueError('synthetic pose cannot be marked as real sensor result')
             elif not np.isnan(row['T_map_from_depth']).all():
                 raise ValueError('invalid pose must not carry a map transform')
+    tracked_submaps|=validate_extension(h5,result,set(submaps))
     if tracked_submaps!=set(submaps):
         raise ValueError('manifest submaps differ from tracked pose records')
     for sid,submap in submaps.items():
         index=submap['origin_pose_index']
-        _indices([index],len(poses),'submap origin')
-        row=poses[index]
+        origin_poses=h5[submap.get('origin_pose_dataset','/derived/poses')]
+        _indices([index],len(origin_poses),'submap origin')
+        row=origin_poses[index]
         if int(row['submap_id'])!=sid or decode(row['status'])!='tracked':
             raise ValueError('submap origin does not reference its valid pose')
     for rows in _blocks(detections):
@@ -304,6 +311,9 @@ def validate_hdf5(h5,result):
         _dataset(h5,path)
     expected={'points':'/map/points/positions','point_colors':'/map/points/colors','point_pose_index':'/map/points/pose_index',
               'point_submap_id':'/map/points/submap_id','trajectory':'/derived/poses','observations':'/derived/observations'}
+    for key,path in result['datasets'].items():
+        if key in EXTENSION_DATASETS and path==EXTENSION_DATASETS[key]:
+            expected[key]=path
     if result['datasets']!=expected:
         raise ValueError('manifest dataset reference semantic mismatch')
     events=_dataset(h5,result['quality']['events_dataset'])

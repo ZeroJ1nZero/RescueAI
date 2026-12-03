@@ -6,7 +6,7 @@
   "additionalProperties":false,
   "required":["schema_version","session_id","result_revision","status","synthetic","hdf5","coordinates","time","submaps","datasets","objects","features","quality"],
   "properties":{
-    "schema_version":{"const":"1.0.0"},
+    "schema_version":{"enum":["1.0.0","1.1.0"]},
     "session_id":{"type":"string","minLength":1},
     "result_revision":{"type":"integer","minimum":1},
     "status":{"enum":["complete","partial","failed"]},
@@ -28,10 +28,17 @@
     "submaps":{"type":"array","items":{"type":"object","additionalProperties":false,
       "required":["id","alignment_status","aligned_to","origin_pose_index"],"properties":{
         "id":{"type":"integer","minimum":0},"alignment_status":{"enum":["local_only","registered"]},
-        "aligned_to":{"type":["integer","null"],"minimum":0},"origin_pose_index":{"type":"integer","minimum":0}}}},
+        "aligned_to":{"type":["integer","null"],"minimum":0},"origin_pose_index":{"type":"integer","minimum":0},
+        "origin_pose_dataset":{"enum":["/derived/poses","/derived/platform_poses"]}}}},
     "datasets":{"type":"object","additionalProperties":false,"required":["points","point_colors","point_pose_index","point_submap_id","trajectory","observations"],
       "properties":{"points":{"$ref":"#/$defs/dataset"},"point_colors":{"$ref":"#/$defs/dataset"},"point_submap_id":{"$ref":"#/$defs/dataset"},
-        "point_pose_index":{"$ref":"#/$defs/dataset"},"trajectory":{"$ref":"#/$defs/dataset"},"observations":{"$ref":"#/$defs/dataset"}}},
+        "point_pose_index":{"$ref":"#/$defs/dataset"},"trajectory":{"$ref":"#/$defs/dataset"},"observations":{"$ref":"#/$defs/dataset"},
+        "platform_trajectory":{"const":"/derived/platform_poses"},"radar_scans":{"const":"/raw/radar/scans"},
+        "radar_points":{"const":"/map/radar_points/positions"},"radar_point_submap_id":{"const":"/map/radar_points/submap_id"}}},
+    "source":{"type":"object","additionalProperties":false,"required":["kind","name","device_note"],"properties":{
+      "kind":{"enum":["onboard_sensors","public_dataset"]},"name":{"type":"string","minLength":1},
+      "device_note":{"type":"string","minLength":1},"url":{"type":"string"},"license":{"type":"string"},
+      "citation":{"type":"string"},"recording":{"type":"string"},"non_commercial_only":{"type":"boolean"}}},
     "objects":{"type":"array","items":{"type":"object","additionalProperties":false,
       "required":["id","class","submap_id","position_m","position_semantics","detection_confidence","position_status","failure_reason","motion_status","first_seen_us","last_seen_us","observation_count","observations","synthetic"],
       "properties":{"id":{"type":"string","minLength":1},"class":{"type":"string","minLength":1},

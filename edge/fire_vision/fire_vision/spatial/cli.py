@@ -10,8 +10,6 @@ import sys
 import threading
 import time
 
-from .controller import SessionController
-from .io import JetsonGPIO
 from .reader import Reader
 from .storage import strict_json
 
@@ -42,6 +40,14 @@ def main(argv=None):
         if name=="replay": p.add_argument("input")
     inspect=sub.add_parser("inspect")
     inspect.add_argument("map")
+    upo=sub.add_parser("import-upo",help="convert a UPO 'Into the smoke' ROS1 bag (CC BY-NC-SA 3.0) to session.h5 + map.json")
+    upo.add_argument("bag")
+    upo.add_argument("--out",required=True,help="output root; the session folder is created inside")
+    upo.add_argument("--color-topic",default="/usb_cam_front/image_flipped/compressed")
+    upo.add_argument("--color-hz",type=float,default=2.0,help="RGB frames kept per second (raw ~26 Hz)")
+    upo.add_argument("--odom-topic",default="/odom")
+    upo.add_argument("--radar-topic",action="append",dest="radar_topics",help="repeatable; default: every */radar_scan_pcl")
+    upo.add_argument("--max-seconds",type=float,help="convert only the first N seconds")
     args=parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     controller=None
@@ -56,6 +62,15 @@ def main(argv=None):
                       "raw_color_frames":len(r.h5["raw/color/time_us"]),"raw_depth_frames":len(r.h5["raw/depth/time_us"]),
                       "surface_points":len(r.h5["map/points/positions"]),"quality":r.manifest["quality"]}))
             return 0
+        if args.command=="import-upo":
+            from .upo import convert
+            path=convert(args.bag,args.out,color_topic=args.color_topic,color_hz=args.color_hz,
+                         odom_topic=args.odom_topic,radar_topics=args.radar_topics,max_seconds=args.max_seconds)
+            print(path)
+            return 0
+        # Device modules import Unix-only APIs; keep inspect/import-upo usable on Windows laptops.
+        from .controller import SessionController
+        from .io import JetsonGPIO
         config=load_config(args.config)
         if args.command=="replay":
             config=deepcopy(config)
