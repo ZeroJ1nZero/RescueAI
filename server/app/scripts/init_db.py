@@ -56,7 +56,7 @@ def init_database() -> None:
 
     print("\n1. MariaDB 테이블 생성 (Base.metadata.create_all)...")
     Base.metadata.create_all(bind=engine)
-    print("   -> 10개 핵심 테이블 (raw_telemetry_logs, ai_assessments 포함) 생성/검증 완료.")
+    print("   -> 핵심 테이블 (raw_telemetry_logs, ai_assessments, session_maps 계열 포함) 생성/검증 완료.")
 
     # 기존 DB 테이블 컬럼 마이그레이션 (buildings, spatial_maps 신규 컬럼 보장)
     try:

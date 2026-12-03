@@ -8,6 +8,7 @@ from app.models.detection import DetectionEvent, EventType
 from app.models.sensor import SensorLog
 from app.models.raw_telemetry import RawTelemetryLog
 from app.models.ai_assessment import AIAssessment, HazardLevel, POIType
+from app.models.session_map import SessionMap, SessionTrajectoryPoint, SessionMapPoint, SessionMapAlignment
 
 __all__ = [
     "Base",
@@ -27,4 +28,8 @@ __all__ = [
     "AIAssessment",
     "HazardLevel",
     "POIType",
+    "SessionMap",
+    "SessionTrajectoryPoint",
+    "SessionMapPoint",
+    "SessionMapAlignment",
 ]

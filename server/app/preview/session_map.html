@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>세션 지도 미리보기</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2330; --muted: #5d6778; --line: #d9dee6;
+    --accent: #d9480f; --path: #1864ab; --start: #2b8a3e; --end: #c92a2a; --grid: #e7eaf0; --grid-major: #cfd5df;
+    --radar-lo: 160, 170, 185; --radar-hi: 230, 119, 0; --warn-bg: #fff4e6; --warn-ink: #8a4b00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161d; --panel: #1a2029; --ink: #e6e9ee; --muted: #9aa4b2; --line: #2c3440;
+      --path: #74c0fc; --start: #69db7c; --end: #ff8787; --grid: #1f2630; --grid-major: #2d3643;
+      --radar-lo: 90, 100, 115; --radar-hi: 255, 169, 77; --warn-bg: #2b2112; --warn-ink: #ffc078;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+         background: var(--bg); color: var(--ink); }
+  header { padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
+           display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0; }
+  form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  input, select, button { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+                          background: var(--bg); color: var(--ink); }
+  input { width: 130px; min-width: 0; }
+  select { max-width: 100%; min-width: 0; }
+  @media (max-width: 600px) { form, header { width: 100%; } form > input, form > select { flex: 1 1 90px; width: auto !important; } }
+  button { cursor: pointer; background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; padding: 12px 16px; }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+  #wrap { position: relative; height: min(72vh, 760px); padding: 0; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  #hint { position: absolute; left: 10px; right: 10px; bottom: 8px; font-size: 12px; color: var(--muted); pointer-events: none; }
+  #legend { position: absolute; right: 10px; top: 8px; font-size: 12px; background: var(--panel); border: 1px solid var(--line);
+            border-radius: 6px; padding: 6px 8px; }
+  #legend div { display: flex; align-items: center; gap: 6px; }
+  .sw { width: 14px; height: 3px; display: inline-block; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--warn-bg); color: var(--warn-ink); }
+  .note a { color: inherit; font-weight: 600; }
+  .note { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 8px; font-size: 12.5px; margin-top: 10px; }
+  #msg { color: var(--accent); }
+  h2 { font-size: 14px; margin: 0 0 8px; }
+  ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>세션 지도 미리보기</h1>
+  <form id="login">
+    <input id="terminal" placeholder="단말 ID" value="TAB-HQ-001" aria-label="단말 ID">
+    <input id="service" placeholder="공무원 식별번호" value="FIRE-ADMIN-001" aria-label="공무원 식별번호">
+    <input id="pin" type="password" placeholder="PIN" aria-label="PIN">
+    <button>로그인</button>
+  </form>
+  <form id="pick">
+    <input id="mission" type="number" min="1" value="1" style="width:80px" aria-label="작전 ID">
+    <button type="button" id="load">작전 지도 목록</button>
+    <select id="maps" aria-label="세션 지도"></select>
+    <label><input id="minhits" type="number" min="1" value="1" style="width:60px"> 회 이상 관측</label>
+  </form>
+  <span id="msg"></span>
+</header>
+<main>
+  <section class="card" id="wrap">
+    <canvas id="cv"></canvas>
+    <div id="legend">
+      <div><span class="sw" style="background:var(--path)"></span>이동 경로</div>
+      <div><span class="dot" style="background:var(--start)"></span>진입 지점 (원점)</div>
+      <div><span class="dot" style="background:var(--end)"></span>마지막 위치</div>
+      <div><span class="dot" style="background:rgb(var(--radar-hi))"></span>레이더 점 (진할수록 반복 관측)</div>
+    </div>
+    <div id="hint">드래그: 이동 · 휠/두 손가락: 확대 · 위쪽이 세션 +Y(왼쪽), 오른쪽이 +X(앞)</div>
+  </section>
+  <aside class="card" id="info"><h2>세션 정보</h2><p style="color:var(--muted)">로그인 후 작전 지도를 선택하세요.</p></aside>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const api = (path, opts = {}) => fetch(path, opts).then(async (r) => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail ? JSON.stringify(body.detail) : `HTTP ${r.status}`);
+    return body;
+  });
+  let token = null;
+  try { token = sessionStorage.getItem("rescue_token"); } catch (e) {}
+  const auth = () => ({ headers: { Authorization: `Bearer ${token}` } });
+  const say = (t) => { $("msg").textContent = t || ""; };
+
+  $("login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/api/v1/auth/login", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Terminal-Id": $("terminal").value },
+        body: JSON.stringify({ service_number: $("service").value, pin: $("pin").value }) });
+      token = r.access_token;
+      try { sessionStorage.setItem("rescue_token", token); } catch (e2) {}
+      say("로그인됨"); loadList();
+    } catch (err) { say("로그인 실패: " + err.message); }
+  });
+  $("load").addEventListener("click", loadList);
+  $("maps").addEventListener("change", loadMap);
+  $("minhits").addEventListener("change", loadMap);
+
+  async function loadList() {
+    if (!token) return say("먼저 로그인하세요");
+    try {
+      const list = await api(`/api/v1/missions/${$("mission").value}/session-maps`, auth());
+      $("maps").innerHTML = list.map((m) =>
+        `<option value="${m.session_map_id}">#${m.session_map_id} ${m.session_key} (${m.result_status})</option>`).join("");
+      if (!list.length) { say("이 작전에 가져온 세션 지도가 없습니다"); return; }
+      say(""); loadMap();
+    } catch (err) { say("목록 실패: " + err.message); }
+  }
+
+  let data = null, view = null;
+  async function loadMap() {
+    const id = $("maps").value; if (!id) return;
+    try {
+      data = await api(`/api/v1/missions/${$("mission").value}/session-maps/${id}?max_points=60000&min_hits=${$("minhits").value}`, auth());
+      fit(); renderInfo(); draw();
+    } catch (err) { say("지도 실패: " + err.message); }
+  }
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function renderInfo() {
+    const d = data, s = d.source;
+    const pub = s.kind === "public_dataset";
+    $("info").innerHTML = `<h2>세션 정보 ${d.result_status === "partial" ? '<span class="badge">partial</span>' : ""}</h2>
+      <dl>
+        <dt>세션</dt><dd>${esc(d.session_key)}</dd>
+        <dt>좌표</dt><dd>${esc(d.coordinates.frame)}<br>원점: ${esc(d.coordinates.origin)}</dd>
+        <dt>경로</dt><dd>${d.trajectory_count}점 · ${d.trajectory_length_m.toFixed(1)} m · ${esc(d.trajectory_source)}</dd>
+        <dt>레이더</dt><dd>표시 ${d.radar_points_returned.toLocaleString()} / 격자 ${d.radar_point_count.toLocaleString()} (원본 ${d.radar_raw_point_count.toLocaleString()}점, ${d.radar_voxel_m ?? "-"} m 격자)</dd>
+        <dt>정렬</dt><dd>${esc(d.alignment.status)} — ${esc(d.alignment.note)}</dd>
+        <dt>합성</dt><dd>${d.synthetic ? "예 (실측 아님)" : "아니오 (실측)"}</dd>
+      </dl>
+      ${pub ? `<div class="note"><b>출처</b>: <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a> · ${esc(s.license)} · 비상업 시험용<br>${esc(s.citation)}<br><b>장비</b>: ${esc(s.device_note)}</div>` : ""}
+      <h2 style="margin-top:12px">경고</h2><ul>${d.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+  }
+
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  function fit() {
+    const b = data.bounds || { min: [-5, -5, 0], max: [5, 5, 0] };
+    const w = cv.clientWidth, h = cv.clientHeight;
+    const sx = Math.max(b.max[0] - b.min[0], 1), sy = Math.max(b.max[1] - b.min[1], 1);
+    const scale = 0.9 * Math.min(w / sx, h / sy);
+    view = { scale, cx: (b.min[0] + b.max[0]) / 2, cy: (b.min[1] + b.max[1]) / 2 };
+  }
+  const toScreen = (x, y) => [cv.clientWidth / 2 + (x - view.cx) * view.scale, cv.clientHeight / 2 - (y - view.cy) * view.scale];
+
+  function draw() {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = w * dpr; cv.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!data || !view) return;
+    // grid: 1 m minor / 5 m major (coarser when zoomed out)
+    const step = view.scale > 25 ? 1 : view.scale > 6 ? 5 : 10;
+    const x0 = view.cx - w / 2 / view.scale, x1 = view.cx + w / 2 / view.scale;
+    const y0 = view.cy - h / 2 / view.scale, y1 = view.cy + h / 2 / view.scale;
+    ctx.lineWidth = 1;
+    for (let gx = Math.floor(x0 / step) * step; gx <= x1; gx += step) {
+      ctx.strokeStyle = gx % (step * 5) === 0 ? css("--grid-major") : css("--grid");
+      const [px] = toScreen(gx, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+    }
+    for (let gy = Math.floor(y0 / step) * step; gy <= y1; gy += step) {
+      ctx.strokeStyle = gy % (step * 5) === 0 ? css("--grid-major") : css("--grid");
+      const [, py] = toScreen(0, gy); ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+    }
+    // radar points, intensity by hit_count (log scale)
+    const lo = css("--radar-lo").split(",").map(Number), hi = css("--radar-hi").split(",").map(Number);
+    const maxHit = Math.max(1, ...data.radar_points.map((p) => p.hit_count));
+    const r = Math.max(1.2, Math.min(4, (data.radar_voxel_m || 0.1) * view.scale * 0.6));
+    const pts = [...data.radar_points].sort((a, b) => a.hit_count - b.hit_count);
+    for (const p of pts) {
+      const t = Math.log(p.hit_count) / Math.log(maxHit + 1e-9 || 2);
+      const c = lo.map((v, i) => Math.round(v + (hi[i] - v) * Math.min(1, t)));
+      ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${0.35 + 0.6 * Math.min(1, t)})`;
+      const [px, py] = toScreen(p.x, p.y); ctx.fillRect(px - r / 2, py - r / 2, r, r);
+    }
+    // trajectory (break between submaps)
+    const tr = data.trajectory;
+    ctx.strokeStyle = css("--path"); ctx.lineWidth = 2.5; ctx.lineJoin = "round"; ctx.beginPath();
+    tr.forEach((p, i) => { const [px, py] = toScreen(p.x, p.y);
+      if (i === 0 || tr[i - 1].submap_id !== p.submap_id) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+    ctx.stroke();
+    const mark = (p, color, label) => { const [px, py] = toScreen(p.x, p.y);
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = css("--ink"); ctx.font = "12px system-ui, sans-serif"; ctx.fillText(label, px + 9, py - 8); };
+    if (tr.length) {
+      mark(tr[0], css("--start"), "진입 (0,0)");
+      const last = tr[tr.length - 1]; mark(last, css("--end"), "마지막");
+      const [px, py] = toScreen(last.x, last.y);  // heading arrow
+      ctx.strokeStyle = css("--end"); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, py);
+      ctx.lineTo(px + 18 * Math.cos(last.yaw_rad), py - 18 * Math.sin(last.yaw_rad)); ctx.stroke();
+    }
+    // scale bar
+    ctx.fillStyle = css("--ink"); ctx.fillRect(12, 30, step * view.scale, 3);
+    ctx.font = "12px system-ui, sans-serif"; ctx.fillText(`${step} m`, 12, 24);
+  }
+
+  // pan / zoom (mouse, wheel, touch via pointer events)
+  const pointers = new Map(); let pinch0 = null;
+  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); });
+  cv.addEventListener("pointerup", (e) => { pointers.delete(e.pointerId); pinch0 = null; });
+  cv.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch0 = null; });
+  cv.addEventListener("pointermove", (e) => {
+    if (!view || !pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pointers.size === 1) {
+      view.cx -= (e.clientX - prev[0]) / view.scale; view.cy += (e.clientY - prev[1]) / view.scale; draw();
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch0) { view.scale *= d / pinch0; draw(); } pinch0 = d;
+    }
+  });
+  cv.addEventListener("wheel", (e) => { if (!view) return; e.preventDefault();
+    view.scale *= Math.exp(-e.deltaY * 0.0015); draw(); }, { passive: false });
+  window.addEventListener("resize", draw);
+  if (token) loadList();
+})();
+</script>
+</body>
+</html>
