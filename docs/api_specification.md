@@ -1,7 +1,7 @@
 # 연암소방대 시스템 데이터 입출력(I/O) 및 API 상세 명세서
 
-> **문서 버전**: v4.0 (경로 B 단일화 — SSD 세션 가져오기 + 서버 Gemma 3 4B 분석)  
-> **최종 수정일**: 2026-11-16  
+> **문서 버전**: v4.1 (세션 지도 API 추가 — 이동 경로·레이더 점군, 세션 좌표)  
+> **최종 수정일**: 2026-12-03  
 > **대상 독자**: 임베디드/데이터(신경준·rinaeshin), 인프라(공진영), 안드로이드/UI(정세빈·이세이·Dies0101)  
 > **개정 배경**: 임베디드는 SSD에 원본(ROS2 bag)만 기록하고, AI 분석(Gemma 3 4B)은 서버에서만 수행하기로 확정(2026-11-16). 이에 따라 HTTP 수집 API(`/telemetry`, `/telemetry/raw`, `/telemetry/batch`)를 **삭제**하고, 현장 데이터는 **SSD 세션 가져오기 스크립트 하나로만** 들어오도록 단일화함.
 
@@ -11,8 +11,8 @@
 
 ```text
 [임베디드: Jetson Orin + Orbbec Gemini 2]
-  ① jetson-setup.sh record   → SSD에 ROS2 bag 녹화 (RGB·깊이·IMU)
-  ② fire_vision extract-bag  → 세션 폴더 (manifest.json + rgb/*.npy)
+  ① fire-vision spatial serve → RGB·깊이·IMU 수집 (버튼으로 시작·종료)
+  ② SSD에 세션 폴더 기록      → session.h5 + map.json (map.json이 마지막에 생기면 완료)
         │  외장 SSD를 서버 노트북에 유선 연결
         ▼
 [서버: import_fire_vision_session.py]                       (서버 uvicorn과 별도 프로세스)
@@ -22,14 +22,14 @@
         ▼                                              │
 [서버: FastAPI(uvicorn)]  ◄────────────────────────────┘
   ⑥ WebSocket 방송 (AI_MARKER_ALERT, ASSESSMENTS_IMPORTED)
-  ⑦ REST 조회 (/map-state, /ai-assessments, /replay)
+  ⑦ REST 조회 (/map-state, /ai-assessments, /replay, /session-maps — 이동 경로·레이더 점군)
         ▼
 [안드로이드 관제 앱]  로그인 → 작전 선택 → 지도·탐지 목록·스냅샷 표시 (조회 전용)
 ```
 
 | 담당 | 하는 일 | 주고받는 것 |
 | :--- | :--- | :--- |
-| 임베디드 | 녹화, `extract-bag`으로 세션 폴더 생성 | **세션 폴더** (3장 규격) |
+| 임베디드 | 공간 수집 서비스로 세션 폴더(session.h5 + map.json) 생성 | **세션 폴더** (3장 규격) |
 | 서버 | Save-First 저장, Gemma 분석, 저장·방송·조회 | DB, REST, WebSocket |
 | 안드로이드 | 로그인, 결과 조회·표시 | **REST·WebSocket** (5·6·9장). 데이터를 서버로 보내지 않음 |
 
@@ -62,40 +62,43 @@ X-Device-Key: rescue-edge-secret-key-01
 
 ## 3. [임베디드 → 서버] SSD 세션 인계 규격
 
-현장 데이터는 **HTTP API가 아니라 SSD 세션 폴더**로 서버에 들어옵니다. 서버는 임베디드 `edge/fire_vision`의 `extract-bag` 결과를 그대로 읽습니다. 두 파트는 서로의 코드 없이 공용 규격(3.1)으로만 맞춥니다.
+현장 데이터는 **HTTP API가 아니라 SSD 세션 폴더**로 서버에 들어옵니다. 서버는 임베디드 `edge/fire_vision` 공간 수집 서비스의 결과 폴더(`session.h5` + `map.json`)를 그대로 읽습니다. 두 파트는 서로의 코드 없이 공용 규격(3.1)으로만 맞춥니다.
 
 ### 3.1 세션 폴더 규격 → [`contracts/ssd_session/`](contracts/ssd_session/README.md)
 
-세션 폴더 규격(`manifest.json` + `rgb/*.npy`, 형식 `fire-vision-normalized-v1`)은 공용 규격 문서 **[`docs/contracts/ssd_session/README.md`](contracts/ssd_session/README.md)** 가 유일한 기준입니다. 같은 폴더에 다음이 있습니다.
+세션 폴더 규격(`session.h5` HDF5 v1.0.0 + `map.json` 1.0.0, 이전 `manifest.json` + `rgb/*.npy` 형식을 대체) 중 서버가 읽는 부분은 공용 규격 문서 **[`docs/contracts/ssd_session/README.md`](contracts/ssd_session/README.md)** 가 유일한 기준입니다. 같은 폴더에 다음이 있습니다.
 
-- `check_session.py`: 규격 검사기 (표준 라이브러리만 사용). 임베디드는 자기 출력을, 서버는 받은 세션을 검사합니다.
-- `sample/`: 규격에 맞는 합성 샘플 세션. 서버는 Jetson 없이 가져오기를 시험할 수 있습니다.
+- `check_session.py`: 규격 검사기 (map.json은 표준 라이브러리, session.h5 내부는 `h5py`가 있을 때). 임베디드는 자기 출력을, 서버는 받은 세션을 검사합니다.
+- `sample/`: 임베디드 예시 `examples/spatial-synthetic` 복사본(합성, 실측 아님). 서버는 Jetson 없이 가져오기를 시험할 수 있습니다.
 
 ### 3.2 임베디드 작업 순서
 ```bash
-# Jetson: 녹화 (SSD 경로에 ROS2 bag 생성)
-bash jetson-setup.sh record /media/<user>/<SSD>/rec_20261120_01
-# 추출 (edge/fire_vision/ 에서, 설정 파일의 topics를 Gemini 2 실제 토픽(/camera/...)으로 맞춘 뒤)
-python -m fire_vision extract-bag /media/<user>/<SSD>/rec_20261120_01 --config configs/<세션>.json --out /media/<user>/<SSD>/session_20261120_01
+# Jetson (edge/fire_vision/ 에서): 공간 수집 서비스 실행 → 세션마다 SSD에 <session_id>/ 폴더 생성
+fire-vision spatial serve --config /etc/rescueai/spatial.json
 # 규격 검사
-python ../../docs/contracts/ssd_session/check_session.py /media/<user>/<SSD>/session_20261120_01
+python ../../docs/contracts/ssd_session/check_session.py /mnt/rescue-ssd/rescue-sessions/<session_id>
 ```
 그다음 SSD를 서버 노트북에 연결하고 8.3의 가져오기를 실행합니다.
 
 ### 3.3 서버가 원본 기록(`raw_telemetry_logs.raw_payload`)에 남기는 것
 ```json
 {
-  "source_format": "fire-vision-normalized-v1",
-  "session_key": "c71f3026bc6990c2",
-  "session_dir": "E:\\session_20261120_01",
-  "frame_index": 15, "frame_id": 15,
-  "timestamp": 1763280001000, "timestamp_ns": 1763280001000000000,
-  "rgb_path": "rgb/000015_1763280001000000000.npy", "rgb_sha256": "…",
-  "width": 1280, "height": 800, "camera_frame_id": "camera_color_optical_frame",
-  "imu_raw": { "accel": {"value": [0.1, -9.8, 0.2], "timestamp_ns": 1763280001000000000, "dt_ms": 0.0}, "gyro": { … } }
+  "source_format": "rescueai-spatial-h5", "schema_version": "1.0.0",
+  "session_key": "20261117T020739-371ecd3efa2f",
+  "session_dir": "E:\rescue-sessions\20261117T020739-371ecd3efa2f",
+  "result_revision": 1, "session_status": "partial", "synthetic": true,
+  "data_source": { "kind": "onboard_sensors", "name": null, "license": null, "url": null, "device_note": null },
+  "hdf5_sha256": "0b4b46ff…",
+  "frame_index": 15, "frame_id": 15, "camera_frame_id": 15,
+  "time_us": 1001000, "timestamp": 1794881260001, "timestamp_basis": "session_id_utc_start",
+  "width": 64, "height": 48,
+  "imu_raw": { "accel": {"value": [0.0, 9.80665, 0.0], "time_us": 1000000, "dt_ms": -1.0}, "gyro": { … } }
 }
 ```
-- `session_key`는 `manifest.json`의 해시입니다. 같은 세션을 다시 넣어도 이미 저장된 프레임은 건너뜁니다.
+- `session_key`는 `map.json`의 `session_id`입니다. 같은 세션을 다시 넣어도 이미 저장된 프레임(`frame_index`)은 건너뛰고, 다른 작전으로 이미 가져온 세션은 거부합니다.
+- `timestamp`(Unix ms) = `session_id` 앞부분의 UTC 시작 시각 + `time_us`. 그 형식이 아니면 `session.h5` 수정 시각 기준이며 `timestamp_basis`로 구분합니다.
+- `data_source`: 공개 데이터셋 세션(map.json `source.kind=public_dataset`)이면 이름·라이선스·URL·장비 설명(예: "Gemini 2 데이터 아님")이 들어갑니다.
+- 이동 경로·레이더 점군은 프레임 기록과 별도로 세션 지도 테이블에 저장되고 5.4 API로 조회합니다. 임베디드 탐지 결과(`map.json objects`, `/derived/observations`)는 사용하지 않습니다.
 
 > **화면상 위치(Screen Coords) ≠ 실제 공간 좌표(World Coords)**: 임베디드 E1(SLAM)이 구현되어 위치가 생기기 전까지 탐지 좌표는 프레임 픽셀값입니다. 이동 궤적(`sensor_logs`)도 만들지 않습니다.
 
@@ -240,6 +243,88 @@ python ../../docs/contracts/ssd_session/check_session.py /media/<user>/<SSD>/ses
 
 ---
 
+### 5.4 세션 지도: 이동 경로 + 레이더 점군 (세션 좌표)
+
+임베디드 세션(`session.h5` v1.1.0)에서 가져온 **이동 경로**와 **레이더 점군**입니다. 앱 지도 화면은 이 API로 구현합니다.
+
+**좌표 규칙 (반드시 지킬 것)**
+- **세션 자체 좌표**: 원점 = 세션 시작 지점(진입 지점), 단위 m. 축은 X 앞 · Y 왼쪽 · Z 위 (위에서 내려다보면 X 오른쪽, Y 위로 그리면 됩니다).
+- GPS·건물 좌표가 아닙니다. 건물 외곽선 위에 겹치는 정렬 정보는 `alignment`에 따로 있고, **현재는 항상 `status: "unset"`**(정렬 없음)입니다. 정렬이 생겨도 원본 좌표는 바뀌지 않습니다.
+- `submap_id`가 다르면 서로 정합되지 않은 독립 좌표입니다. 같은 좌표로 겹쳐 그리지 말고 경로를 끊어서 그리세요.
+- `result_status: "partial"`이면 일부 센서·기능이 없습니다(`features`, `warnings` 참고). `source.kind: "public_dataset"`이면 화면에 **출처·라이선스를 표시**해야 합니다(예: UPO 데이터 CC BY-NC-SA 3.0, 비상업).
+- 레이더 점은 반사·다중경로 잡음이 많고, 휠 오도메트리 경로는 누적 오차가 있습니다(loop closure 없음). 점군으로 통행 가능 여부를 판단하지 마세요.
+
+#### 5.4.1 작전의 세션 지도 목록
+- **Method**: `GET` · **URL**: `/api/v1/missions/{mission_id}/session-maps` · 인증: Bearer
+- **응답 (200 OK)**:
+```json
+[
+  {
+    "session_map_id": 1, "mission_id": 2,
+    "session_key": "20201127T112427-8ba7bbb506d1",
+    "schema_version": "1.1.0", "result_status": "partial", "synthetic": false,
+    "source": {
+      "kind": "public_dataset", "name": "UPO Into the smoke",
+      "url": "https://robotics.upo.es/datasets/smoke", "license": "CC BY-NC-SA 3.0",
+      "citation": "D. Alejo, R. Rey, … ROBOT2022 … Springer, 2023.",
+      "device_note": "UPO ground robot with TI IWR6843 AOP radars, …; not Orbbec Gemini 2 data (no depth, no camera IMU)"
+    },
+    "trajectory_source": "wheel_odometry", "trajectory_count": 3320, "trajectory_length_m": 30.208,
+    "radar_point_count": 9824, "radar_raw_point_count": 16471, "radar_voxel_m": 0.1,
+    "bounds": { "min": [-4.444, -9.037, -0.938], "max": [8.424, 4.707, 1.666] },
+    "created_at": "2026-12-03T08:55:36Z"
+  }
+]
+```
+- `source.kind`: `onboard_sensors`(현장 장비) / `public_dataset`(공개 데이터셋 시험)
+- `radar_point_count`: DB에 저장된 레이더 격자 수 (`radar_voxel_m` 격자마다 점들의 평균 위치 1개). `radar_raw_point_count`: 원본 지도 점 수
+- `bounds`: 경로와 레이더 격자를 모두 포함하는 범위 (지도 초기 확대·이동에 사용)
+
+#### 5.4.2 세션 지도 상세 (경로 + 점군)
+- **Method**: `GET` · **URL**: `/api/v1/missions/{mission_id}/session-maps/{session_map_id}?max_points=20000&min_hits=1` · 인증: Bearer
+- `max_points`(0~200000, 기본 20000): 레이더 격자 최대 개수. 넘으면 `hit_count`가 큰 격자부터 돌려줍니다.
+- `min_hits`(기본 1): 이 값 이상 관측된 격자만 (2~3으로 올리면 잡음이 줄어듭니다)
+- **응답 (200 OK)**: 5.4.1의 항목 + 아래 필드
+```json
+{
+  "session_map_id": 1, "…": "5.4.1과 같음",
+  "coordinates": {
+    "frame": "session map_local (X forward, Y left, Z up), m",
+    "origin": "platform pose at session start (entry point); wheel odometry",
+    "unit": "m",
+    "submaps_note": "submap_id가 다르면 서로 정합되지 않은 독립 좌표 — 같은 좌표로 겹쳐 그리지 말 것"
+  },
+  "features": { "radar": {"status": "success"}, "depth": {"status": "disabled", "reason": "no_depth_camera_in_public_dataset"}, "…": "…" },
+  "warnings": ["public_dataset_not_gemini2", "wheel_odometry_drift_no_loop_closure", "radar_points_include_noise_and_multipath", "…"],
+  "trajectory": [
+    { "seq": 0, "submap_id": 0, "time_us": 19916, "timestamp": 1606476267019, "x": 0.0, "y": 0.0, "z": 0.0, "yaw_rad": 0.0 },
+    { "seq": 3319, "submap_id": 0, "time_us": 168020459, "timestamp": 1606476435020, "x": 1.7833, "y": -5.9139, "z": 0.057, "yaw_rad": -1.06435 }
+  ],
+  "radar_points": [
+    { "submap_id": 0, "x": 4.752, "y": -3.359, "z": 0.14, "hit_count": 58, "mean_intensity": 22.181 }
+  ],
+  "radar_points_returned": 9824,
+  "radar_points_note": "0.1 m 격자 평균 위치. 원본 점 전체는 session.h5 /map/radar_points",
+  "alignment": { "status": "unset", "entry_latitude": null, "entry_longitude": null, "entry_heading_deg": null,
+                 "offset_east_m": null, "offset_north_m": null, "building_id": null, "outline_source": null,
+                 "note": "건물 외곽선 정렬 미구현 — 세션 좌표만 사용" }
+}
+```
+- `trajectory`: 시간순 전체(약 20Hz). `yaw_rad`는 진행 방향(+X에서 +Y로 반시계 +). `timestamp`는 Unix ms라 `/ai-assessments`의 `timestamp`와 시각으로 맞춰 볼 수 있습니다.
+- `hit_count`: 격자에 들어간 원본 점 수. 색 농도·점 크기에 쓰면 반복 관측된 벽·물체가 잘 보입니다.
+- 없는 지도 → `404`, 토큰 없음 → `401`
+
+#### 5.4.3 건물 외곽선 정렬 정보 (자리만 마련)
+- **Method**: `GET` · **URL**: `/api/v1/missions/{mission_id}/session-maps/{session_map_id}/alignment` · 인증: Bearer
+- **응답**: 5.4.2의 `alignment`와 같음. 현재는 항상 `status: "unset"`.
+- 앞으로의 값 의미(논의안 `docs/논의_건물외곽선_공간지도.md`): `entry_latitude/longitude` = 진입 지점(세션 원점) GPS, `entry_heading_deg` = 세션 +X 방향의 방위(진북 기준 시계 방향), `offset_east_m/north_m` = 손 보정. `status`: `unset` / `estimated` / `confirmed`.
+
+#### 5.4.4 웹 미리보기 (개발·확인용)
+- 브라우저에서 `http://<서버>:8000/preview/session-map` → 단말 ID·공무원 식별번호·PIN으로 로그인 → 작전 ID 입력 → 세션 지도 선택
+- 경로(진입·마지막 위치, 진행 방향)와 레이더 점(반복 관측일수록 진하게), 출처·라이선스·경고를 표시합니다. 앱 지도 구현의 참고 화면입니다.
+
+---
+
 ## 6. [서버 $\rightarrow$ 모바일 지도 앱] 실시간 WebSocket 명세
 
 초경량 센서 데이터만을 송수신하므로, 무선망 환경에서도 지연 시간(Latency) 100ms 미만으로 극초저지연 렌더링이 보장됩니다.
@@ -338,19 +423,19 @@ python ../../docs/contracts/ssd_session/check_session.py /media/<user>/<SSD>/ses
 
 ```bash
 # SSD를 노트북에 연결한 뒤 (server/ 폴더에서)
-python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --mission 1
-# 옵션: --interval 2 (샘플링 간격 초, 기본 1) / --max-frames 10 / --save-only (저장만)
+python app/scripts/import_fire_vision_session.py E:/rescue-sessions/<session_id> --mission 1
+# 옵션: --interval 2 (샘플링 간격 초, 기본 1) / --max-frames 10 / --save-only (저장만) / --no-hash (sha256 재계산 생략)
 #       --server http://<서버>:8000 (앱 푸시 대상) / --no-notify
 ```
 
 | 단계 | 내용 |
 | :--- | :--- |
-| 1. Save-First | 목표 시각(0, 1, 2…초)에 가장 가까운 RGB 프레임을 골라 해시 검증 → JPEG(`static/snapshots/`) 저장 → 원본 메타(3.3)를 `raw_telemetry_logs`에 **프레임마다 즉시 커밋** (`is_processed=false`) |
+| 1. Save-First | `map.json` 검증(status≠failed, session.h5 크기·sha256 일치) → 목표 시각(0, 1, 2…초)에 가장 가까운 RGB 프레임을 골라 JPEG(`static/snapshots/`) 저장 → 원본 메타(3.3)를 `raw_telemetry_logs`에 **프레임마다 즉시 커밋** (`is_processed=false`) |
 | 2. 분석 | 미처리 프레임을 Gemma 3 4B로 분석(4장) → `ai_assessments`, `detection_events` 저장 |
 | 3. 앱 푸시 | 결과가 확정될 때마다 `POST /missions/{id}/notify/assessments` → 서버가 `AI_MARKER_ALERT`·`ASSESSMENTS_IMPORTED` 방송 (6·9.7장) |
 
 - **Gemma 미연결 시**: 1단계만 수행하고 원본을 미처리로 남깁니다(가짜 결과 생성 안 함). Gemma를 켠 뒤 같은 명령을 다시 실행하면 분석만 이어서 합니다.
-- **중복 방지**: 같은 세션을 다시 넣어도 이미 저장된 프레임은 건너뜁니다.
+- **중복 방지**: 같은 `session_id`를 다시 넣어도 이미 저장된 프레임은 건너뜁니다. 다른 작전으로 이미 가져온 세션은 거부합니다.
 - **서버 꺼짐·키 오류**: 경고만 출력하고 분석·저장은 계속합니다. 앱은 `/map-state` 새로고침으로 확인합니다.
 - **Gemma 준비**: Ollama 설치 → `ollama pull gemma3:4b` → `.env`에 `GEMMA_API_URL=http://127.0.0.1:11434/api/generate` (GPU 8GB에서 프레임당 약 9초, 첫 로드 약 70초)
 
@@ -359,11 +444,11 @@ python app/scripts/import_fire_vision_session.py E:/session_20261120_01 --missio
 
 ```bash
 # 실제 사진 폴더로 (사진 1장 = 1초 프레임, Gemma 실제 성능 확인용)
-python app/scripts/make_sample_fire_vision_session.py D:/test_session --images D:/photos
+python app/scripts/make_sample_fire_vision_session.py D:/test_sessions --images D:/photos
 # 사진 없이 합성 영상 (5초, 15fps, 이동하는 주황 사각형 — 동작 확인용)
-python app/scripts/make_sample_fire_vision_session.py D:/test_session
+python app/scripts/make_sample_fire_vision_session.py D:/test_sessions
 
-python app/scripts/import_fire_vision_session.py D:/test_session --mission 1
+python app/scripts/import_fire_vision_session.py D:/test_sessions/<session_id> --mission 1
 
 # 바로 쓸 수 있는 공용 샘플 세션 (3.1)
 python app/scripts/import_fire_vision_session.py ../docs/contracts/ssd_session/sample --mission 1
@@ -619,7 +704,8 @@ public static class DetectedObject {
 
 ### 9.8 좌표 단위 주의
 
-현재 위치(pose) 데이터가 없어서 마커 좌표(`coord`, `coord_x/y`)는 **카메라 화면의 픽셀값**(예: 286, 500)입니다. 실제 공간의 미터 좌표가 아닙니다.
+마커 좌표(`coord`, `coord_x/y`)는 **카메라 화면의 픽셀값**(예: 286, 500)입니다. 실제 공간의 미터 좌표가 아닙니다.
+(이동 경로·레이더 점군의 m 좌표는 5.4 세션 지도 API에 따로 있습니다. 마커의 공간 위치는 깊이 카메라가 생긴 뒤에 붙습니다.)
 - 앱에서 `"위치 X 3.52m"`처럼 m 단위로 표시하지 마세요. 발표자료 8쪽처럼 **"화면 위치 X:286, Y:500 (2D 프레임 기준)"** 으로 표시하세요.
 - 지도 위 배치는 임베디드 E1(SLAM)으로 실제 좌표가 생긴 뒤에 합니다. 그 전까지는 탐지 목록과 카메라 화면(스냅샷 + `screen_box` 박스) 위주로 보여 주는 것을 권장합니다.
 
