@@ -1,0 +1,6 @@
+{
+  "name": "AI 소방 공간지도 — Android Studio Java & Simulator",
+  "description": "AI 소방 공간지도(AI Fire Safety Spatial Mapping) 안드로이드 앱의 실시간 인터랙티브 시뮬레이터 및 Java 기반 Android Studio 전체 소스 코드 프로젝트입니다.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
