@@ -127,6 +127,47 @@ def test_sdk_buffer_copy_and_scale_are_independent_of_frame_lifetime():
     assert sample.sensor_timestamp==1234
 
 
+class _VideoFrame:
+    def __init__(self, index, timestamp):
+        self.index, self.timestamp = index, timestamp
+    def get_index(self): return self.index
+    def get_timestamp_us(self): return self.timestamp
+    def get_height(self): return 1
+    def get_width(self): return 1
+    def get_data(self): return np.zeros((1,1,3),np.uint8)
+
+
+def test_zero_video_timestamp_is_fatal_not_recorded():
+    # Windows without registered UVC metadata: SDK reports 0 for every RGB/depth frame.
+    source=OrbbecSource({})
+    source._origin_us=0
+    with pytest.raises(RuntimeError,match='color device timestamp is 0'):
+        source._video('color',_VideoFrame(1,0))
+
+
+def test_non_increasing_video_timestamp_is_fatal():
+    source=OrbbecSource({})
+    source._origin_us=1000
+    assert source._video('color',_VideoFrame(1,2000)).time_us==1000
+    assert source._video('color',_VideoFrame(1,2000)) is None  # repeated cached frame: skipped, not an error
+    with pytest.raises(RuntimeError,match='not increasing'):
+        source._video('color',_VideoFrame(2,2000))
+
+
+def test_zero_imu_timestamp_is_fatal():
+    from types import SimpleNamespace
+    class ImuFrame:
+        def as_accel_frame(self): return self
+        def get_value(self): return SimpleNamespace(x=1.,y=2.,z=3.)
+        def get_timestamp_us(self): return 0
+        def get_index(self): return 1
+    source=OrbbecSource({})
+    source._origin_us=0
+    source._on_imu('accel',ImuFrame())
+    assert source._queue.qsize()==0
+    assert 'accel device timestamp is 0' in str(source._fatal)
+
+
 def test_imu_raw_overflow_is_fatal_and_never_unbounded():
     from types import SimpleNamespace
     class ImuFrame:

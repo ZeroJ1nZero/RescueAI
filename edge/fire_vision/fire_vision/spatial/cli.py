@@ -3,7 +3,9 @@ import argparse
 from copy import deepcopy
 import json
 import logging
+import os
 from pathlib import Path
+import queue
 import select
 import signal
 import sys
@@ -37,6 +39,7 @@ def main(argv=None):
         p=sub.add_parser(name)
         p.add_argument("--config",required=True)
         if name=="record": p.add_argument("--duration",type=float)
+        if name=="serve": p.add_argument("--duration",type=float,help="auto-stop each session N seconds after it starts recording")
         if name=="replay": p.add_argument("input")
     inspect=sub.add_parser("inspect")
     inspect.add_argument("map")
@@ -75,7 +78,7 @@ def main(argv=None):
         if args.command=="replay":
             config=deepcopy(config)
             config["source"]={"kind":"replay","path":str(Path(args.input).resolve()),"realtime":False}
-        if args.command=="record" and args.duration is not None and args.duration<=0:
+        if args.command in ("record","serve") and args.duration is not None and args.duration<=0:
             raise ValueError("duration must be positive")
         controller=SessionController(config)
         def shutdown(signum,frame):
@@ -99,11 +102,33 @@ def main(argv=None):
             print(strict_json(controller.status()),flush=True)
             return 0 if controller.state=="DONE" else 2
         stdin_open=True
+        lines=None
+        if os.name=="nt":  # Windows select() accepts sockets only: read stdin on a daemon thread
+            lines=queue.Queue()
+            def pump():
+                for item in iter(sys.stdin.readline,""): lines.put(item)
+                lines.put("")
+            threading.Thread(target=pump,daemon=True).start()
+        recording_since=None
         while not quit_event.is_set():
+            if args.duration:
+                if controller.state=="RECORDING":
+                    if recording_since is None: recording_since=time.monotonic()
+                    elif time.monotonic()-recording_since>=args.duration:
+                        logging.info("auto_stop after %.1fs",args.duration)
+                        recording_since=float("inf")  # stop once per session
+                        controller.stop()
+                        print(strict_json(controller.status()),flush=True)
+                else:
+                    recording_since=None
             if stdin_open:
-                readable,_,_=select.select([sys.stdin],[],[],.2)
+                if lines is not None:
+                    try: line=lines.get(timeout=.2); readable=True
+                    except queue.Empty: readable=False
+                else:
+                    readable,_,_=select.select([sys.stdin],[],[],.2)
+                    if readable: line=sys.stdin.readline()
                 if readable:
-                    line=sys.stdin.readline()
                     if not line:
                         stdin_open=False
                         continue

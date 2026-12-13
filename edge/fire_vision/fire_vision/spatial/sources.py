@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import queue
 import time
@@ -177,6 +178,18 @@ class OrbbecSource:
             raise ValueError('IMU raw queue size must be positive')
         self._queue = queue.Queue(maxsize=capacity)
         self._last_ids = {}
+        self._last_video_us = {}
+
+    @staticmethod
+    def _device_timestamp(stream,frame):
+        """Device clock in us; zero means the SDK has no timestamp (Windows UVC metadata not registered)."""
+        timestamp=int(frame.get_timestamp_us())
+        if timestamp<=0:
+            hint=(' On Windows run pyorbbecsdk/shared/obsensor_metadata_win10.ps1 -op install_all as administrator,'
+                  ' then reconnect the camera.' if os.name=='nt' else '')
+            raise RuntimeError(f'{stream} device timestamp is {timestamp}: frame metadata unavailable;'
+                               f' RGB-depth-IMU synchronization impossible.{hint}')
+        return timestamp
 
     def open(self):
         try:
@@ -221,8 +234,8 @@ class OrbbecSource:
                     break
             if first is None:
                 raise RuntimeError('Orbbec camera timed out during startup')
-            anchor_frames=[f for f in (first.get_color_frame(),first.get_depth_frame()) if f is not None]
-            self._origin_us=min(int(f.get_timestamp_us()) for f in anchor_frames)
+            anchor_frames=[(s,f) for s,f in (('color',first.get_color_frame()),('depth',first.get_depth_frame())) if f is not None]
+            self._origin_us=min(self._device_timestamp(s,f) for s,f in anchor_frames)
             self._host_origin=time.monotonic_ns()
             params=self.pipeline.get_camera_param()
             self.calibration = {
@@ -343,7 +356,7 @@ class OrbbecSource:
             self._fatal=e
 
     def _sample(self,stream,frame,data,scale=None):
-        timestamp=int(frame.get_timestamp_us())
+        timestamp=self._device_timestamp(stream,frame)
         return Sample(stream,np.array(data,copy=True),int(frame.get_index()),timestamp,'us','orbbec_device',
                       time.monotonic_ns(),timestamp-self._origin_us,scale)
 
@@ -355,6 +368,11 @@ class OrbbecSource:
         if self._last_ids.get(stream)==index:
             return None
         self._last_ids[stream]=index
+        timestamp=self._device_timestamp(stream,frame)
+        previous=self._last_video_us.get(stream)
+        if previous is not None and timestamp<=previous:
+            raise RuntimeError(f'{stream} device timestamp not increasing ({previous} -> {timestamp} us at frame {index})')
+        self._last_video_us[stream]=timestamp
         shape=(int(frame.get_height()),int(frame.get_width()))
         dtype=np.uint16 if stream=='depth' else np.uint8
         data=np.frombuffer(frame.get_data(),dtype=dtype).reshape(shape if stream=='depth' else shape+(3,)).copy()

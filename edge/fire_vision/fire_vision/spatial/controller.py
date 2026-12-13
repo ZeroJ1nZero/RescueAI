@@ -39,7 +39,9 @@ class SessionController:
         self.shutdown_event=threading.Event()
         self.health=HealthMonitor()
         kind=config.get("source",{}).get("kind","synthetic")
-        self.guard=StorageGuard(config["storage"],development=kind in ("synthetic","replay"))
+        # Device capture to local disk only with an explicit PC-development opt-in; field sessions still require the verified SSD.
+        pc_capture=config["storage"].get("pc_development_capture") is True
+        self.guard=StorageGuard(config["storage"],development=kind in ("synthetic","replay") or pc_capture)
         q=config.get("queues",{})
         self.sizes={name:int(q.get(name,default)) for name,default in (("raw",32),("ai",4),("result",8))}
         if min(self.sizes.values())<1: raise ValueError("queue capacities must be positive")
