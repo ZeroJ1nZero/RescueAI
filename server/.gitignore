@@ -24,3 +24,7 @@ ENV/
 static/snapshots/snapshot_m*_1*.jpg
 static/maps/*.glb
 static/maps/floorplans/*
+
+# 실시간 공간지도: 스냅샷·깊이 점 (작전 데이터)
+static/snapshots/live_m*.jpg
+data/

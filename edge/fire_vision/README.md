@@ -16,6 +16,34 @@
 
 RescueAI의 `edge/fire_vision/`에 있는 독립 Python 프로젝트다. Jetson 보드 환경을 점검하고 RGB-D/IMU 공간 인지 실험을 준비한다. 서버(`server/`)의 코드·`requirements.txt`·가상환경과 분리해 설치하며, 서버 코드를 import하지 않는다. 아래 명령은 이 디렉터리에서 실행한다. **Gemini 2는 Orbbec 깊이 카메라**이며, Google Gemini API를 뜻하지 않는다.
 
+## 실시간 공간지도 (PC)
+
+카메라를 들고 걷는 동안 PC가 위치를 추정해 서버로 보내고, 서버가 Gemma 마커와 함께 안드로이드 외곽선 지도에 실시간으로 표시한다.
+녹화(session.h5 + map.json)는 기존과 같고, 서버 송신은 실패해도 녹화를 멈추지 않는다. 서버·앱 규격은 [`docs/api_specification.md` 10장](../../docs/api_specification.md#10-실시간-공간지도-건물-외곽선-위-경로gemma-마커-층-레이어).
+
+```powershell
+# 이 디렉터리에서, 최초 1회 (Python 3.14 venv 가능: open3d 0.20.0 Windows wheel)
+.\.venv\Scripts\python.exe -m pip install -e ".[spatial,odometry,camera]"
+# 서버가 켜져 있고 작전(기본 1)이 ACTIVE·장비 EDGE-CAM-01이어야 함. 서버 주소·작전은 configs/spatial-pc-live.json의 live
+.\.venv\Scripts\fire-vision.exe spatial serve --config configs/spatial-pc-live.json
+#   start → 녹화·송신 시작, stop → 종료, status → 상태(live.connected, poses_sent, frames_sent, last_error)
+# 이미 녹화한 세션을 다시 계산해 보내기 (--realtime: 녹화 속도대로, 실제 카메라처럼 밀린 프레임은 분석에서 빠짐)
+.\.venv\Scripts\fire-vision.exe spatial replay --realtime --config configs/spatial-pc-live.json results/pc-sessions/<세션>/session.h5
+```
+
+- 앱 지도 확인용 replay(임의 외곽선 등록·진입점 정렬·층 전환·위치 추정 결과 보고까지): `server/app/scripts/replay_session_live.py`.
+- 위치 추정 입력의 깊이는 한 칸 구멍을 메운다(`analysis.fill_splat_holes`). Gemini 2 깊이(640×400)를 컬러(640×480)로 옮기면 점 격자(약 35 %)만 남아
+  Open3D가 매 프레임 실패했다(12-13 실제 세션 0 %). 메운 뒤 같은 세션 99 %. 저장하는 정렬 깊이·물체 위치는 메우지 않은 측정값 그대로다.
+- 이 PC에서 lzf 압축으로 녹화하면서 위치 추정하면 쓰기가 30 fps를 못 따라가 분석이 초당 1프레임 아래로 떨어진다(replay 측정). 압축을 끄면 초당 4~7프레임.
+
+- 위치 추정: Open3D tensor RGB-D odometry(`pose.open3d_method=tensor`), 절반 해상도(`odometry_scale=0.5`), 직전 움직임을 초기값으로(`motion_prior`).
+  이 PC(합성 640×480, 왜곡 있는 컬러)에서 전처리 포함 약 8 Hz, 한 프레임 30 cm 이동·6° 회전까지 추적(`tests/test_spatial_live.py`). 실제 카메라로 걸으며 확인한 값은 아직 없다.
+- 짧은 추적 실패(최대 `bridge_failures`=5 프레임)는 같은 submap을 이어 간다. 그보다 길면 새 submap이 되고 앱에서 위치·방향을 다시 찍는다.
+- 위치 추정은 loop closure가 없어 오래 걸을수록 오차가 쌓인다(범위 밖).
+- 송신: `fire_vision/spatial/live.py`. 네트워크는 `HttpTransport` 한 곳에서만 다루므로 보드로 옮길 때 이 부분만 바꾼다.
+- 장비 키: `live.device_key`(개발용 시드 키) 대신 환경변수 `RESCUE_EDGE_DEVICE_KEY`를 쓰면 그 값이 우선한다.
+- 카메라 없이 송신만 확인: `configs/spatial-synthetic-live.json` (합성 자세, 실측 아님).
+
 ## 보드에서 시작하기
 
 SSD로 옮겨 실행하려면 [SSD 실행 안내](docs/ssd-transfer.md)와 [명령 모음 스크립트](scripts/jetson-setup.sh)를 사용한다. 기본 실행은 보드 조회이며 설치는 단계별 명령으로 선택한다.

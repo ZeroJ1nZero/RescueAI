@@ -63,6 +63,9 @@ class SessionController:
                 source.open()
                 pipeline=self.pipeline_factory(self.config,source.calibration,source.metadata)
                 self.features=pipeline.features
+                if (self.config.get("live") or {}).get("enabled"):
+                    from .live import make_transport
+                    make_transport(self.config["live"])  # fail at prepare, not mid-session
                 self.error=None
                 self._state("READY")
             except Exception as exc:
@@ -90,6 +93,7 @@ class SessionController:
             self.error=None
             if hasattr(self,"stop_requested"): del self.stop_requested
             self.result=None
+            self.live=None
             self._state("RECORDING")
             self.thread=threading.Thread(target=self._run,name="spatial-session",daemon=False)
             self.thread.start()
@@ -120,8 +124,10 @@ class SessionController:
         return self.state
 
     def status(self):
+        live=getattr(self,"live",None)
         return {"state":self.state,"error":self.error,"session_directory":str(self.session_directory) if self.session_directory else None,
-                "health":self.health.snapshot(),"features":getattr(self,"features",{})}
+                "health":self.health.snapshot(),"features":getattr(self,"features",{}),
+                "live":live.status() if live is not None else None}
 
     def close(self):
         self.request_shutdown()
@@ -144,6 +150,7 @@ class SessionController:
         error_lock=threading.Lock()
         source=None
         workers=[]
+        uplink=None
         final_started=time.monotonic()
 
         def fail(exc):
@@ -166,6 +173,15 @@ class SessionController:
                     raise ValueError("replay output cannot overwrite input")
             pipeline=self.pipeline_factory(self.config,calibration,metadata)
             self.features=pipeline.features
+            live_config=self.config.get("live") or {}
+            if live_config.get("enabled"):
+                # Server uplink is best effort: it never blocks or fails the recording.
+                from .live import LiveUplink, spool_directory
+                uplink=LiveUplink(dict(live_config,pose_backend=self.config.get("pose",{}).get("backend")),
+                                  self.session_directory.name,
+                                  spool_dir=spool_directory(self.config,self.session_directory.name)).start()
+                pipeline.registered_points_stride=uplink.stride
+                self.live=uplink
 
             def analyze():
                 epoch=-1
@@ -179,6 +195,9 @@ class SessionController:
                             pipeline.sync.last.clear()
                             epoch=new_epoch
                         result=pipeline.process(capture,ci,di,pair)
+                        if uplink is not None:
+                            try: uplink.offer(result,capture.color.data if capture.color is not None else None,ci)
+                            except Exception: logging.exception("live uplink offer failed")
                         result["pair_recorded"]=True
                         result["inference_executed"]=bool(pipeline.detector.feature["status"]=="success" and ci>=0 and ci%pipeline.detector.interval==0)
                         self.health.analysis(result)
@@ -288,6 +307,7 @@ class SessionController:
                 with self.lock:
                     if self.state=="RECORDING": self._state("FINALIZING")
                 for worker in workers: worker.join()
+                if uplink is not None: uplink.close()
             if errors: raise RuntimeError(errors[0])
             self.guard.check()
             metrics=self.health.snapshot(time.monotonic()-final_started)
@@ -308,6 +328,7 @@ class SessionController:
             except OSError: logging.error("unable to persist failure record")
             with self.lock: self._state("ERROR")
         finally:
+            if uplink is not None: uplink.close()
             if source is not None:
                 try: source.close()
                 except Exception: logging.exception("source close failed")

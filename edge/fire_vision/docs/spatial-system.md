@@ -122,7 +122,11 @@ ID를 재사용하지 않는다. 이 임계값은 보수적인 대응 규칙이�
 아키텍처 버전을 확인해야 하며 기본 의존성으로 강제하지 않는다. 첫 성공한 추정 자세를 submap 원점으로
 삼고 추적 손실·시간 reset 후에는 새 submap을 시작한다. Open3D가 없으면 pose 기능은 disabled이고
 카메라 기준 객체 위치까지만 유효하다. TensorRT와 Open3D 경로는 현재 보드에서 실행 검증하지 않았다.
-선택 설치는 `pip install -e '.[odometry]'`이며 Open3D 0.19.0을 고정한다.
+선택 설치는 `pip install -e '.[odometry]'`이며 Open3D 0.19.0~0.20.x(0.20.0부터 Windows Python 3.13·3.14 wheel)와
+컬러 왜곡 보정용 OpenCV를 설치한다. 실시간 공간지도용 선택 설정(기본값은 기존 동작 그대로):
+`pose.open3d_method`(`legacy`|`tensor`), `pose.odometry_scale`(0~1, 위치 추정만 축소), `pose.motion_prior`(직전 움직임을 초기값으로),
+`pose.tensor_iterations`, `pose.min_fitness`, `pose.bridge_failures`(연속 실패 N 프레임까지 submap 유지).
+서버 송신은 `live` 설정과 `fire_vision/spatial/live.py` — README의 "실시간 공간지도 (PC)" 참고.
 [공식 ARM 안내](https://www.open3d.org/docs/release/arm.html)와 보드 Python ABI wheel 제공 여부를
 확인한 후 설치하며 CUDA 가속을 자동 가정하지 않는다.
 

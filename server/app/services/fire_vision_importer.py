@@ -320,8 +320,9 @@ def _build_prompt(width: int, height: int) -> str:
 - scene_summary: 장면 전체를 한국어 한 문장으로 요약한 문자열"""
 
 
-def call_gemma(image_path: Path, endpoint: str, model: str, timeout_s: float = 120.0) -> Tuple[Dict[str, Any], Tuple[int, int], Tuple[int, int]]:
-    """Gemma 호출. (응답 JSON, 원본 크기, 전송 크기) 반환"""
+def call_gemma(image_path: Path, endpoint: str, model: str, timeout_s: float = 120.0,
+               keep_alive: Optional[str] = None) -> Tuple[Dict[str, Any], Tuple[int, int], Tuple[int, int]]:
+    """Gemma 호출. (응답 JSON, 원본 크기, 전송 크기) 반환. keep_alive: Ollama 모델 상주 시간 (예: "30m")"""
     img = Image.open(image_path).convert("RGB")
     orig = img.size
     scale = min(1.0, GEMMA_MAX_SIDE / max(orig))
@@ -338,6 +339,8 @@ def call_gemma(image_path: Path, endpoint: str, model: str, timeout_s: float = 1
         "format": "json",
         "options": {"temperature": 0},
     }
+    if keep_alive:
+        body["keep_alive"] = keep_alive
     try:
         res = requests.post(endpoint, json=body, timeout=timeout_s)
     except requests.RequestException as e:

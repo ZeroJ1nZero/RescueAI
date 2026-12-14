@@ -40,7 +40,23 @@ def main(argv=None):
         p.add_argument("--config",required=True)
         if name=="record": p.add_argument("--duration",type=float)
         if name=="serve": p.add_argument("--duration",type=float,help="auto-stop each session N seconds after it starts recording")
-        if name=="replay": p.add_argument("input")
+        if name=="replay":
+            p.add_argument("input")
+            p.add_argument("--realtime",action="store_true",
+                           help="replay at recorded speed (host receive times), like a live camera: slow analysis drops frames")
+    flush=sub.add_parser("live-flush",help="send what a session left in its live spool (server was unreachable when it ended)")
+    flush.add_argument("--config",required=True)
+    flush.add_argument("session_key",nargs="?",help="session folder name; default: every folder in the spool root")
+    flush.add_argument("--timeout",type=float,default=600.0,help="seconds to keep retrying per session")
+    tum=sub.add_parser("import-tum",help="convert a TUM RGB-D sequence folder (CC BY 4.0) to a replay input session.h5")
+    tum.add_argument("sequence",help="extracted folder with rgb.txt, depth.txt, groundtruth.txt")
+    tum.add_argument("--out",required=True,help="output root; the session folder is created inside")
+    tum.add_argument("--max-seconds",type=float)
+    ev=sub.add_parser("eval-tum",help="trajectory error of a replay output against the TUM ground truth")
+    ev.add_argument("replay",help="session.h5 written by spatial replay (derived/poses)")
+    ev.add_argument("reference",help="session.h5 written by import-tum (reference/groundtruth)")
+    ev.add_argument("--plot",help="PNG path for a top-down plot")
+    ev.add_argument("--json",help="write the result here too")
     inspect=sub.add_parser("inspect")
     inspect.add_argument("map")
     upo=sub.add_parser("import-upo",help="convert a UPO 'Into the smoke' ROS1 bag (CC BY-NC-SA 3.0) to session.h5 + map.json")
@@ -65,6 +81,31 @@ def main(argv=None):
                       "raw_color_frames":len(r.h5["raw/color/time_us"]),"raw_depth_frames":len(r.h5["raw/depth/time_us"]),
                       "surface_points":len(r.h5["map/points/positions"]),"quality":r.manifest["quality"]}))
             return 0
+        if args.command=="live-flush":
+            from .live import flush, spool_directory
+            config=load_config(args.config)
+            root=spool_directory(config,"_").parent
+            keys=[args.session_key] if args.session_key else sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+            code=0
+            for key in keys:
+                result=flush(config["live"],root/key,key,args.timeout)
+                print(strict_json({"session_key":key,**result}),flush=True)
+                if result["spool_pending_poses"] or result["spool_pending_frames"]: code=2
+            return code
+        if args.command=="import-tum":
+            from .tum import convert as convert_tum
+            print(convert_tum(args.sequence,args.out,max_seconds=args.max_seconds))
+            return 0
+        if args.command=="eval-tum":
+            from .tum import evaluate
+            import h5py
+            with h5py.File(args.reference,"r") as f:
+                title=json.loads(f["meta/json"][()]).get("sequence")
+            result=evaluate(args.replay,args.reference,plot_path=args.plot,title=title)
+            text=json.dumps(result,ensure_ascii=False,indent=2)
+            print(text)
+            if args.json: Path(args.json).write_text(text,encoding="utf-8")
+            return 0
         if args.command=="import-upo":
             from .upo import convert
             path=convert(args.bag,args.out,color_topic=args.color_topic,color_hz=args.color_hz,
@@ -77,7 +118,7 @@ def main(argv=None):
         config=load_config(args.config)
         if args.command=="replay":
             config=deepcopy(config)
-            config["source"]={"kind":"replay","path":str(Path(args.input).resolve()),"realtime":False}
+            config["source"]={"kind":"replay","path":str(Path(args.input).resolve()),"realtime":bool(args.realtime)}
         if args.command in ("record","serve") and args.duration is not None and args.duration<=0:
             raise ValueError("duration must be positive")
         controller=SessionController(config)
