@@ -83,6 +83,9 @@ public class SpatialMapCanvasView extends View {
     private MapSettingsState settings = new MapSettingsState();
     private OnClusterSelectedListener clusterListener;
 
+    // 현재 선택된 AI 마커
+    private int selectedAssessmentId = -1;
+
     // 3.2장 Matrix 기반 핀치 줌 / 드래그 팬
     private final Matrix viewMatrix = new Matrix();
     private final float[] matrixValues = new float[9];
@@ -308,10 +311,28 @@ public class SpatialMapCanvasView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawColor(Color.parseColor("#0D1117")); // 빈 어두운 배경 (alignment=unset이므로 도면 겹치지 않음)
+        //canvas.drawColor(Color.parseColor("#0D1117"));
+        canvas.drawColor(Color.RED);
+
         if (baseScale <= 0f) computeBaseProjection();
 
         float density = getResources().getDisplayMetrics().density;
+
+        // 상세 훈련공간 평면도 그리기
+        drawDetailedTrainingFloorPlan(canvas, density);
+
+        Paint testPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        testPaint.setColor(Color.RED);
+        testPaint.setTextSize(24f * density);
+        testPaint.setFakeBoldText(true);
+
+        canvas.drawText(
+                "NEW MAP TEST",
+                20f * density,
+                40f * density,
+                testPaint
+        );
+
         float pxPerMeter = baseScale * getCurrentZoom();
 
         // ---------------------------------------------------------------------
@@ -422,6 +443,28 @@ public class SpatialMapCanvasView extends View {
             canvas.drawCircle(cluster.screenX, cluster.screenY, radius, markerFillPaint);
             canvas.drawCircle(cluster.screenX, cluster.screenY, radius, markerStrokePaint);
 
+            // 선택된 마커는 청록색 외곽선으로 강조
+            boolean isSelected = false;
+
+            for (PlacedAssessment item : cluster.items) {
+                if (item.assessment.assessmentId == selectedAssessmentId) {
+                    isSelected = true;
+                    break;
+                }
+            }
+
+            if (isSelected) {
+                markerStrokePaint.setColor(Color.parseColor("#38BDF8"));
+                markerStrokePaint.setStrokeWidth(3.5f * density);
+
+                canvas.drawCircle(
+                        cluster.screenX,
+                        cluster.screenY,
+                        radius + 6f * density,
+                        markerStrokePaint
+                );
+            }
+
             if (cluster.items.size() > 1) {
                 canvas.drawText(String.valueOf(cluster.items.size()),
                         cluster.screenX, cluster.screenY + 3.5f * density, clusterTextPaint);
@@ -438,6 +481,321 @@ public class SpatialMapCanvasView extends View {
         canvas.drawLine(bx + barPx, by - 4f * density, bx + barPx, by + 4f * density, scaleBarPaint);
         canvas.drawText(String.format(Locale.KOREA, "%.0f m  (↑ +X 전진 / ← +Y 왼쪽)", barMeters),
                 bx, by - 7f * density, scaleBarPaint);
+    }
+
+    // 참고 이미지 스타일의 건물 내부 평면도
+    // 주의: 실제 건물 도면이 아닌 화면 구성용 예시 구조
+    private void drawReferenceFloorPlan(Canvas canvas, float density) {
+        Paint floorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint wallPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint roomPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        floorPaint.setColor(Color.parseColor("#111B29"));
+        floorPaint.setStyle(Paint.Style.FILL);
+
+        wallPaint.setColor(Color.parseColor("#64748B"));
+        wallPaint.setStyle(Paint.Style.STROKE);
+        wallPaint.setStrokeWidth(2.2f * density);
+
+        roomPaint.setColor(Color.parseColor("#1C2A3B"));
+        roomPaint.setStyle(Paint.Style.FILL);
+
+        labelPaint.setColor(Color.parseColor("#CBD5E1"));
+        labelPaint.setTextSize(10f * density);
+        labelPaint.setTextAlign(Paint.Align.CENTER);
+
+        // 건물 외곽 좌표
+        float minX = -3f;
+        float maxX = 7f;
+        float minY = -7f;
+        float maxY = 3f;
+
+        PointF p1 = toScreen(maxX, maxY);
+        PointF p2 = toScreen(minX, minY);
+
+        float left = Math.min(p1.x, p2.x);
+        float right = Math.max(p1.x, p2.x);
+        float top = Math.min(p1.y, p2.y);
+        float bottom = Math.max(p1.y, p2.y);
+
+        canvas.drawRect(left, top, right, bottom, floorPaint);
+        canvas.drawRect(left, top, right, bottom, wallPaint);
+
+        // 내부 공간 구획
+        drawMapRoom(canvas, -3f, 2f, -7f, -3f,
+                "ROOM 01", density, roomPaint, wallPaint, labelPaint);
+
+        drawMapRoom(canvas, -3f, 2f, -2f, 2f,
+                "ROOM 02", density, roomPaint, wallPaint, labelPaint);
+
+        drawMapRoom(canvas, 2f, 7f, -7f, -3f,
+                "ROOM 03", density, roomPaint, wallPaint, labelPaint);
+
+        drawMapRoom(canvas, 2f, 7f, -2f, 2f,
+                "ROOM 04", density, roomPaint, wallPaint, labelPaint);
+
+        // 중앙 복도
+        PointF c1 = toScreen(2f, -3f);
+        PointF c2 = toScreen(-3f, -2f);
+
+        canvas.drawRect(
+                Math.min(c1.x, c2.x),
+                Math.min(c1.y, c2.y),
+                Math.max(c1.x, c2.x),
+                Math.max(c1.y, c2.y),
+                roomPaint
+        );
+
+        canvas.drawText(
+                "CORRIDOR",
+                (c1.x + c2.x) / 2f,
+                (c1.y + c2.y) / 2f,
+                labelPaint
+        );
+
+        // 도면 상태 안내
+        Paint noticePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        noticePaint.setColor(Color.parseColor("#FBBF24"));
+        noticePaint.setTextSize(10f * density);
+
+        canvas.drawText(
+                "REFERENCE FLOOR PLAN",
+                12f * density,
+                20f * density,
+                noticePaint
+        );
+    }
+
+    private void drawMapRoom(
+            Canvas canvas,
+            float minX,
+            float maxX,
+            float minY,
+            float maxY,
+            String label,
+            float density,
+            Paint fillPaint,
+            Paint wallPaint,
+            Paint labelPaint
+    ) {
+        PointF p1 = toScreen(maxX, maxY);
+        PointF p2 = toScreen(minX, minY);
+
+        float left = Math.min(p1.x, p2.x);
+        float right = Math.max(p1.x, p2.x);
+        float top = Math.min(p1.y, p2.y);
+        float bottom = Math.max(p1.y, p2.y);
+
+        canvas.drawRect(left, top, right, bottom, fillPaint);
+        canvas.drawRect(left, top, right, bottom, wallPaint);
+
+        canvas.drawText(
+                label,
+                (left + right) / 2f,
+                (top + bottom) / 2f,
+                labelPaint
+        );
+    }
+
+
+    // 상세 훈련공간 평면도
+    private void drawDetailedTrainingFloorPlan(Canvas canvas, float density) {
+
+        float w = getWidth();
+        float h = getHeight();
+
+        if (w <= 0 || h <= 0) return;
+
+        // 1000 x 1600 기준 도면을 화면 크기에 맞게 조정
+        float scale = Math.min(w / 1000f, h / 1600f);
+
+        canvas.save();
+        canvas.translate(
+                (w - 1000f * scale) / 2f,
+                (h - 1600f * scale) / 2f
+        );
+        canvas.scale(scale, scale);
+
+        Paint floor = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint wall = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint thinWall = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint door = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint subLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint exitPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint stairPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        floor.setColor(Color.parseColor("#151B25"));
+        floor.setStyle(Paint.Style.FILL);
+
+        wall.setColor(Color.parseColor("#8995A5"));
+        wall.setStyle(Paint.Style.STROKE);
+        wall.setStrokeWidth(9f);
+        wall.setStrokeCap(Paint.Cap.SQUARE);
+
+        thinWall.setColor(Color.parseColor("#64748B"));
+        thinWall.setStyle(Paint.Style.STROKE);
+        thinWall.setStrokeWidth(5f);
+
+        door.setColor(Color.parseColor("#FBBF24"));
+        door.setStyle(Paint.Style.STROKE);
+        door.setStrokeWidth(4f);
+
+        label.setColor(Color.parseColor("#E2E8F0"));
+        label.setTextSize(34f);
+        label.setTextAlign(Paint.Align.CENTER);
+        label.setFakeBoldText(true);
+
+        subLabel.setColor(Color.parseColor("#94A3B8"));
+        subLabel.setTextSize(23f);
+        subLabel.setTextAlign(Paint.Align.CENTER);
+
+        exitPaint.setColor(Color.parseColor("#22C55E"));
+        exitPaint.setStyle(Paint.Style.STROKE);
+        exitPaint.setStrokeWidth(7f);
+
+        stairPaint.setColor(Color.parseColor("#64748B"));
+        stairPaint.setStyle(Paint.Style.STROKE);
+        stairPaint.setStrokeWidth(5f);
+
+        // 건물 바닥
+        canvas.drawRect(100, 100, 900, 1500, floor);
+
+        // 방별 바닥 색상
+        Paint roomFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        roomFill.setStyle(Paint.Style.FILL);
+
+        roomFill.setColor(Color.parseColor("#192230"));
+        canvas.drawRect(110, 110, 340, 640, roomFill);
+        canvas.drawRect(360, 110, 640, 640, roomFill);
+
+        roomFill.setColor(Color.parseColor("#1C2635"));
+        canvas.drawRect(660, 110, 890, 640, roomFill);
+
+        roomFill.setColor(Color.parseColor("#192230"));
+        canvas.drawRect(110, 860, 420, 1490, roomFill);
+        canvas.drawRect(440, 860, 680, 1140, roomFill);
+
+        // 복도
+        roomFill.setColor(Color.parseColor("#202B39"));
+        canvas.drawRect(110, 660, 890, 840, roomFill);
+        canvas.drawRect(110, 1150, 890, 1490, roomFill);
+
+        // 건물 외벽
+        canvas.drawRect(100, 100, 900, 1500, wall);
+
+        // 상단 방 구분 벽
+        canvas.drawLine(350, 100, 350, 650, wall);
+        canvas.drawLine(650, 100, 650, 650, wall);
+
+        // 복도 상단 벽 - 문 위치는 비워 둠
+        canvas.drawLine(100, 650, 245, 650, wall);
+        canvas.drawLine(325, 650, 540, 650, wall);
+        canvas.drawLine(620, 650, 900, 650, wall);
+
+        // 복도 하단 벽
+        canvas.drawLine(100, 850, 250, 850, wall);
+        canvas.drawLine(330, 850, 520, 850, wall);
+        canvas.drawLine(600, 850, 900, 850, wall);
+
+        // 하단 공간 구분
+        canvas.drawLine(430, 850, 430, 1140, wall);
+        canvas.drawLine(690, 850, 690, 1140, wall);
+
+        // 계단실 경계
+        canvas.drawLine(690, 1140, 900, 1140, wall);
+
+        // 문과 문 열림 방향
+        drawTrainingDoor(canvas, 245, 650, 80, true, door);
+        drawTrainingDoor(canvas, 540, 650, 80, true, door);
+        drawTrainingDoor(canvas, 250, 850, 80, false, door);
+        drawTrainingDoor(canvas, 520, 850, 80, false, door);
+
+        // 주 출입구
+        canvas.drawLine(430, 1500, 570, 1500, floor);
+        canvas.drawLine(430, 1500, 430, 1430, exitPaint);
+        canvas.drawLine(570, 1500, 570, 1430, exitPaint);
+
+        label.setColor(Color.parseColor("#22C55E"));
+        canvas.drawText("주 출입구", 500, 1390, label);
+
+        // 비상구 표시
+        canvas.drawRect(780, 120, 880, 180, exitPaint);
+        label.setTextSize(25f);
+        canvas.drawText("비상구", 830, 160, label);
+
+        // 계단 표시
+        stairPaint.setColor(Color.parseColor("#94A3B8"));
+        for (int y = 1170; y <= 1430; y += 32) {
+            canvas.drawLine(720, y, 870, y, stairPaint);
+        }
+
+        label.setColor(Color.parseColor("#E2E8F0"));
+        label.setTextSize(30f);
+        canvas.drawText("계단실", 795, 1130, label);
+
+        // 공간 명칭
+        label.setTextSize(32f);
+        canvas.drawText("준비실", 225, 380, label);
+        canvas.drawText("훈련실 01", 500, 380, label);
+        canvas.drawText("훈련실 02", 775, 380, label);
+        canvas.drawText("중앙 복도", 500, 765, label);
+        canvas.drawText("장비실", 270, 1050, label);
+        canvas.drawText("대기실", 560, 1050, label);
+
+        // 공간 번호
+        subLabel.setTextSize(21f);
+        canvas.drawText("ROOM 01", 225, 425, subLabel);
+        canvas.drawText("ROOM 02", 500, 425, subLabel);
+        canvas.drawText("ROOM 03", 775, 425, subLabel);
+        canvas.drawText("ROOM 04", 270, 1090, subLabel);
+        canvas.drawText("ROOM 05", 560, 1090, subLabel);
+
+        // 북쪽 방향 표시
+        label.setTextSize(30f);
+        canvas.drawText("N", 500, 65, label);
+        canvas.drawLine(500, 75, 500, 95, wall);
+
+        // 하단 범례
+        subLabel.setTextSize(21f);
+        subLabel.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText("■ 벽   ━ 문   ● 출입구", 110, 1550, subLabel);
+
+        canvas.restore();
+    }
+
+    // 문짝과 문 열림 방향
+    private void drawTrainingDoor(
+            Canvas canvas,
+            float x,
+            float y,
+            float width,
+            boolean opensDown,
+            Paint paint) {
+
+        float direction = opensDown ? 1f : -1f;
+
+        canvas.drawLine(
+                x,
+                y,
+                x,
+                y + direction * width,
+                paint
+        );
+
+        canvas.drawArc(
+                new android.graphics.RectF(
+                        x - width,
+                        y - width,
+                        x + width,
+                        y + width
+                ),
+                opensDown ? 0f : 180f,
+                opensDown ? 90f : 90f,
+                false,
+                paint
+        );
     }
 
     private void buildScreenClusters(float clusterRadiusPx) {
@@ -513,7 +871,13 @@ public class SpatialMapCanvasView extends View {
             }
         }
         if (closest != null && clusterListener != null) {
+            if (!closest.items.isEmpty()) {
+                selectedAssessmentId =
+                        closest.items.get(0).assessment.assessmentId;
+            }
+
             clusterListener.onClusterSelected(closest);
+            invalidate();
         }
     }
 

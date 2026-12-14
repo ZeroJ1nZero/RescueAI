@@ -1,8 +1,17 @@
 package com.example.rescueai;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import android.widget.LinearLayout;
+import android.view.Gravity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.view.View;
+import android.graphics.Color;
+
 import android.os.Bundle;
 import android.view.LayoutInflater;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageButton;
 import android.widget.TextView;
@@ -31,6 +40,9 @@ public class MapFragment extends Fragment {
     private TextView tvCardRiskTime;
     private TextView tvLiveStatus;
 
+    private LinearLayout gemmaMarkerList;
+    private List<GemmaAssessment> gemmaAssessments = new ArrayList<>();
+
     private final MissionWebSocketClient wsClient = new MissionWebSocketClient();
     private final int currentMissionId = 1;
 
@@ -50,6 +62,9 @@ public class MapFragment extends Fragment {
         tvCardLocation = view.findViewById(R.id.tv_card_location);
         tvCardRiskTime = view.findViewById(R.id.tv_card_risk_time);
         tvLiveStatus = view.findViewById(R.id.tv_live_status);
+
+        gemmaMarkerList = view.findViewById(R.id.gemma_marker_list);
+        loadGemmaData();
 
         ImageButton btnZoomIn = view.findViewById(R.id.btn_zoom_in);
         ImageButton btnZoomOut = view.findViewById(R.id.btn_zoom_out);
@@ -136,6 +151,86 @@ public class MapFragment extends Fragment {
         tvCardRiskTime.setText(String.format(Locale.KOREA,
                 "위험도 %s   관측 시각 %s",
                 node.getRiskLevel().getLabel(), node.getObservedTime()));
+    }
+
+    private void loadGemmaData() {
+        if (getContext() == null) return;
+
+        GemmaDataRepository repository =
+                new GemmaDataRepository(requireContext());
+
+        gemmaAssessments.clear();
+        gemmaAssessments.addAll(repository.loadAssessments());
+
+        gemmaMarkerList.removeAllViews();
+
+        for (GemmaAssessment item : gemmaAssessments) {
+
+            TextView markerView = new TextView(requireContext());
+
+            String label = item.poiType == null
+                    ? "AI 탐지"
+                    : item.poiType;
+
+            markerView.setText(
+                    label + " #" + item.assessmentId
+            );
+
+            markerView.setTextSize(11);
+            markerView.setTextColor(Color.WHITE);
+            markerView.setPadding(20, 14, 20, 14);
+            markerView.setBackgroundResource(
+                    R.drawable.bg_card_surface
+            );
+
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                    );
+
+            params.setMargins(4, 2, 4, 2);
+            markerView.setLayoutParams(params);
+
+            markerView.setOnClickListener(v ->
+                    showGemmaDetail(item)
+            );
+
+            gemmaMarkerList.addView(markerView);
+        }
+
+        if (!gemmaAssessments.isEmpty()) {
+            tvLiveStatus.setText(
+                    "● GEMMA " + gemmaAssessments.size() + "건"
+            );
+        }
+    }
+
+    private void showGemmaDetail(GemmaAssessment item) {
+
+        tvCardTitle.setText(
+                item.title != null
+                        ? item.title
+                        : item.poiType
+        );
+
+        String coordinateText = "이미지 좌표 정보 없음";
+
+        if (item.coord != null) {
+            coordinateText = String.format(
+                    Locale.KOREA,
+                    "사진 픽셀 X: %.0f / Y: %.0f",
+                    item.coord.x,
+                    item.coord.y
+            );
+        }
+
+        tvCardLocation.setText(coordinateText);
+
+        tvCardRiskTime.setText(
+                "위험도: " + item.hazardLevel
+                        + " | 프레임: " + item.frameId
+        );
     }
 
     @Override

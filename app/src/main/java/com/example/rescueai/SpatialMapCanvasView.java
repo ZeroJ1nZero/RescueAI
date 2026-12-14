@@ -1,6 +1,7 @@
 package com.example.rescueai;
 
 import android.content.Context;
+
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -134,6 +135,7 @@ public class SpatialMapCanvasView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        canvas.drawColor(Color.rgb(13, 17, 23));
         canvas.save();
 
         float w = getWidth();
@@ -159,6 +161,132 @@ public class SpatialMapCanvasView extends View {
         canvas.drawText("훈련실 02", padLeft + mapW * 0.70f, padTop + mapH * 0.06f, roomTextPaint);
         canvas.drawText("중앙 복도", padLeft + mapW * 0.38f, padTop + mapH * 0.49f, roomTextPaint);
         canvas.drawText("장비실", padLeft + mapW * 0.42f, padTop + mapH * 0.83f, roomTextPaint);
+
+
+// =====================================================
+// 상세 훈련공간 구조 추가
+// 기존 외벽, 방 이름, 이동 경로 및 마커는 유지
+// =====================================================
+
+        Paint detailWall = new Paint(Paint.ANTI_ALIAS_FLAG);
+        detailWall.setColor(Color.rgb(100, 116, 139));
+        detailWall.setStrokeWidth(3f);
+        detailWall.setStyle(Paint.Style.STROKE);
+
+        Paint roomFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        roomFill.setColor(Color.argb(35, 56, 189, 248));
+        roomFill.setStyle(Paint.Style.FILL);
+
+        Paint stairPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        stairPaint.setColor(Color.rgb(100, 116, 139));
+        stairPaint.setStrokeWidth(2f);
+
+// 실제 화면 좌표 기준 방 구획
+        float left = padLeft;
+        float top = padTop;
+        float right = padLeft + mapW;
+        float bottom = padTop + mapH;
+
+// 상단 훈련실 내부 구획
+        float roomBottom = top + mapH * 0.36f;
+        float room1X = left + mapW * 0.28f;
+        float room2X = left + mapW * 0.63f;
+
+// 방 내부 음영
+        canvas.drawRect(
+                left, top,
+                room1X, roomBottom,
+                roomFill
+        );
+
+        canvas.drawRect(
+                room1X, top,
+                room2X, roomBottom,
+                roomFill
+        );
+
+        canvas.drawRect(
+                room2X, top,
+                left + mapW * 0.82f, roomBottom,
+                roomFill
+        );
+
+// 기존 벽보다 세부적인 내부 구획
+        canvas.drawLine(
+                room1X, top,
+                room1X, roomBottom,
+                detailWall
+        );
+
+        canvas.drawLine(
+                room2X, top,
+                room2X, roomBottom,
+                detailWall
+        );
+
+// 중앙 복도와 하단 공간 구분
+        float corridorBottom = top + mapH * 0.60f;
+
+        canvas.drawLine(
+                left, corridorBottom,
+                left + mapW * 0.82f, corridorBottom,
+                detailWall
+        );
+
+// 하단 장비 공간 구획
+        float equipmentX = left + mapW * 0.50f;
+
+        canvas.drawLine(
+                equipmentX,
+                top + mapH * 0.60f,
+                equipmentX,
+                bottom,
+                detailWall
+        );
+
+// 계단 표시
+        float stairLeft = left + mapW * 0.57f;
+        float stairRight = left + mapW * 0.78f;
+        float stairTop = top + mapH * 0.76f;
+
+        for (int i = 0; i < 7; i++) {
+            float y = stairTop + i * mapH * 0.018f;
+
+            canvas.drawLine(
+                    stairLeft,
+                    y,
+                    stairRight,
+                    y,
+                    stairPaint
+            );
+        }
+
+// 출입구 표시
+        Paint doorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        doorPaint.setColor(Color.rgb(56, 189, 248));
+        doorPaint.setStrokeWidth(5f);
+        doorPaint.setStyle(Paint.Style.STROKE);
+
+// 상단 출입구
+        float entranceX = left + mapW * 0.45f;
+        canvas.drawLine(
+                entranceX,
+                top,
+                entranceX + mapW * 0.10f,
+                top,
+                doorPaint
+        );
+
+// 하단 출구
+        float exitX = left + mapW * 0.65f;
+        canvas.drawLine(
+                exitX,
+                bottom,
+                exitX + mapW * 0.12f,
+                bottom,
+                doorPaint
+        );
+
 
         if (settings.isShowSafeRoute() && settings.isShowMovementRoute()) {
             Path safePath = new Path();
@@ -240,4 +368,113 @@ public class SpatialMapCanvasView extends View {
         gestureDetector.onTouchEvent(event);
         return true;
     }
+
+
+    private void loadGemmaFloorData(Context context) {
+
+        List<GemmaAssessment> assessments =
+                new GemmaDataRepository(context).loadAssessments();
+
+        android.util.Log.e(
+                "GemmaMap",
+                "지도 연결 함수 실행: assessments="
+                        + (assessments == null ? "null" : assessments.size())
+        );
+
+        if (assessments == null || assessments.isEmpty()) {
+            initDefaultFloorData();
+            return;
+        }
+
+        nodes.clear();
+
+        int imageWidth = 640;
+        int imageHeight = 480;
+
+        for (GemmaAssessment item : assessments) {
+
+            if (item == null || item.coord == null) continue;
+
+            SpatialNode.NodeType type;
+            String prefix;
+            float radius;
+
+            if ("PERSON_RESCUE".equals(item.poiType)) {
+                type = SpatialNode.NodeType.RESCUE_TARGET;
+                prefix = "R-";
+                radius = 0.07f;
+
+            } else if ("OBSTACLE_HAZARD".equals(item.poiType)) {
+                type = SpatialNode.NodeType.OBSTACLE_WARN;
+                prefix = "O-";
+                radius = 0.045f;
+
+            } else if ("FIRE_HOTSPOT".equals(item.poiType)) {
+                type = SpatialNode.NodeType.HIGH_TEMP_ZONE;
+                prefix = "H-";
+                radius = 0.08f;
+
+            } else {
+                continue;
+            }
+
+            if (item.imageSize != null && item.imageSize.length >= 2
+                    && item.imageSize[0] > 0 && item.imageSize[1] > 0) {
+                imageWidth = item.imageSize[0];
+                imageHeight = item.imageSize[1];
+            }
+
+            float mapX = Math.max(0f, Math.min(1f,
+                    item.coord.x / imageWidth));
+
+            float mapY = Math.max(0f, Math.min(1f,
+                    item.coord.y / imageHeight));
+
+            SpatialNode.RiskLevel risk =
+                    "CRITICAL".equals(item.hazardLevel)
+                            ? SpatialNode.RiskLevel.EMERGENCY
+                            : "WARNING".equals(item.hazardLevel)
+                            ? SpatialNode.RiskLevel.HIGH
+                            : SpatialNode.RiskLevel.NORMAL;
+
+            String time = new java.text.SimpleDateFormat(
+                    "HH:mm:ss", java.util.Locale.KOREA
+            ).format(new java.util.Date(item.timestamp));
+
+            SpatialNode node = new SpatialNode(
+                    prefix + item.assessmentId,
+                    item.title != null ? item.title : "Gemma 탐지",
+                    type,
+                    risk,
+                    mapX,
+                    mapY,
+                    0f, 0f, 0f, 0f,
+                    radius,
+                    time,
+                    true
+            );
+
+            nodes.add(node);
+        }
+
+        SpatialNode camera = new SpatialNode(
+                "C-01",
+                "카메라 · 현재 위치",
+                SpatialNode.NodeType.CAMERA_POS,
+                SpatialNode.RiskLevel.NORMAL,
+                0.23f, 0.81f,
+                1.10f, 0.65f,
+                0f, 0f, 0f,
+                "--:--:--",
+                true
+        );
+
+        nodes.add(camera);
+
+        selectedNode = nodes.isEmpty() ? null : nodes.get(0);
+
+        invalidate();
+    }
+
+
 }
