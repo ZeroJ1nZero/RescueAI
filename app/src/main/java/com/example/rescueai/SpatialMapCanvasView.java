@@ -1228,12 +1228,12 @@ public class SpatialMapCanvasView extends View {
     }
 
     private MapRect computeMapRect(float w, float h) {
-        float padLeft = w * 0.07f;
-        float padTop = h * 0.10f;
-        float availW = w * 0.80f;
-        float availH = h * 0.80f;
+        float padLeft = w * 0.06f;
+        float padTop = h * 0.08f;
+        float availW = w * 0.84f;
+        float availH = h * 0.84f;
 
-        float aspect = (widthMeter > 0f && heightMeter > 0f) ? (widthMeter / heightMeter) : 1.5f;
+        float aspect = (widthMeter > 0f && heightMeter > 0f) ? (widthMeter / heightMeter) : 1.2f;
         float mapW;
         float mapH;
         if (availW / availH > aspect) {

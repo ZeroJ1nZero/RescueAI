@@ -199,7 +199,7 @@ public final class SnapshotSpatialMapBuilder {
                 align.buildingId = SNAPSHOT_INFERRED_BUILDING_ID;
                 align.floor = 1;
                 align.offsetEastM = 7.5f;
-                align.offsetNorthM = 3.0f;
+                align.offsetNorthM = 4.0f;
                 align.entryHeadingDeg = 0f;
                 align.outlineSource = "snapshot_reconstructed";
                 align.note = session.sourceName + " (사진 기반 건물 형상 자동 복원)";
@@ -240,7 +240,7 @@ public final class SnapshotSpatialMapBuilder {
             cAlign.buildingId = SNAPSHOT_INFERRED_BUILDING_ID;
             cAlign.floor = 1;
             cAlign.offsetEastM = 7.5f;
-            cAlign.offsetNorthM = 3.0f;
+            cAlign.offsetNorthM = 4.0f;
             cAlign.entryHeadingDeg = 0f;
             cAlign.outlineSource = "snapshot_reconstructed";
             cAlign.note = "스냅샷 82장 사진 추론 건물 (작업실 · 암전복도 · 방화셔터)";
@@ -267,7 +267,7 @@ public final class SnapshotSpatialMapBuilder {
         inferredPlan.buildingId = SNAPSHOT_INFERRED_BUILDING_ID;
         inferredPlan.floor = 1;
         inferredPlan.widthMeter = 30.0f;
-        inferredPlan.heightMeter = 22.0f;
+        inferredPlan.heightMeter = 28.0f;
         inferredPlan.scaleFactor = 1.0f;
         inferredPlan.createdAt = "2026-12-13T07:42:46";
 
