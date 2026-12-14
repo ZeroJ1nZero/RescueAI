@@ -113,13 +113,21 @@
             android:background="@drawable/bg_card_surface"
             android:padding="12dp">
 
+            <ImageView
+                android:id="@+id/iv_camera_snapshot_preview"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="스냅샷 미리보기"
+                android:scaleType="centerCrop" />
+
             <TextView
+                android:id="@+id/tv_camera_preview_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@color/bg_primary"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
-                android:text="● LIVE  후면"
+                android:text="● SNAPSHOT 82장 준비됨"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp" />
 
@@ -172,7 +180,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="22dp"
-            android:text="선택한 자료  2"
+            android:text="스냅샷 세션 자료 (assets/gemma)"
             android:textColor="@color/text_primary"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -188,7 +196,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="현장_사진_01.jpg"
+                android:text="gemma/snapshots/*.jpg (82장)"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -197,7 +205,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="JPG · 3.2 MB   |   업로드 대기"
+                android:text="4개 구역 촬영 스냅샷 (작업실 · 장비구역 · 암전복도 · 방화셔터)"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -213,7 +221,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="현장_영상_01.mp4"
+                android:text="gemma/map_data_20261213.json"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -222,7 +230,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="MP4 · 00:18 · 24.6 MB   |   업로드 대기"
+                android:text="Gemma 3 4B 탐지 박스 · IMU 자이로 · 공간지도 변환 대기"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -233,7 +241,7 @@
             android:layout_height="52dp"
             android:layout_marginTop="20dp"
             android:backgroundTint="@color/accent_blue"
-            android:text="공간지도 생성 요청"
+            android:text="스냅샷으로 공간지도 생성"
             android:textColor="#090D16"
             android:textSize="15sp"
             android:textStyle="bold" />

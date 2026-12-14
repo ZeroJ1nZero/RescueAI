@@ -4,12 +4,13 @@
     android:layout_height="match_parent"
     android:background="@color/bg_primary"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="14dp">
 
+    <!-- 상단 헤더 + 현장지휘관 설정 버튼 -->
     <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingBottom="12dp">
+        android:paddingBottom="8dp">
 
         <TextView
             android:id="@+id/tv_header_title"
@@ -21,11 +22,15 @@
             android:textStyle="bold" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:id="@+id/tv_building_subtitle"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_below="@id/tv_header_title"
-            android:layout_marginTop="4dp"
-            android:text="훈련공간 A · 1F"
+            android:layout_marginTop="3dp"
+            android:layout_toStartOf="@id/tv_live_status"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="소방방재 테스트빌딩 A동 · 1F"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
@@ -35,18 +40,68 @@
             android:layout_height="wrap_content"
             android:layout_alignParentEnd="true"
             android:layout_centerVertical="true"
-            android:text="● LIVE"
+            android:text="● DB 연동"
             android:textColor="@color/safe_green"
             android:textSize="12sp"
             android:textStyle="bold" />
     </RelativeLayout>
 
+    <!-- 현장지휘관 건물 / 진입지점·방향 / 스냅샷 세션 제어 바 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_building_config"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/bg_surface_elevated"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="건물 설정"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btn_entry_config"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_weight="1.15"
+            android:backgroundTint="@color/accent_blue_bg"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="진입 · 방향"
+            android:textColor="@color/accent_blue"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_session_picker"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1.15"
+            android:backgroundTint="@color/bg_surface_elevated"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="스냅샷 세션"
+            android:textColor="@color/safe_green"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 2D 공간지도 캔버스 -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:background="@drawable/bg_card_surface"
-        android:padding="8dp">
+        android:padding="6dp">
 
         <com.example.rescueai.SpatialMapCanvasView
             android:id="@+id/spatial_map_canvas"
@@ -57,30 +112,30 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"
-            android:layout_margin="12dp"
+            android:layout_margin="10dp"
             android:orientation="vertical">
 
             <ImageButton
                 android:id="@+id/btn_zoom_in"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:background="@drawable/bg_card_surface"
                 android:contentDescription="확대"
                 android:src="@android:drawable/ic_input_add" />
 
             <ImageButton
                 android:id="@+id/btn_zoom_out"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginTop="6dp"
                 android:background="@drawable/bg_card_surface"
                 android:contentDescription="축소"
-                android:src="@android:drawable/bottom_bar" />
+                android:src="@drawable/ic_zoom_minus" />
 
             <ImageButton
                 android:id="@+id/btn_my_location"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginTop="6dp"
                 android:background="@drawable/bg_card_surface"
                 android:contentDescription="현재 위치"
@@ -88,8 +143,8 @@
 
             <ImageButton
                 android:id="@+id/btn_layer_toggle"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginTop="6dp"
                 android:background="@drawable/bg_card_surface"
                 android:contentDescription="레이어 설정"
@@ -97,21 +152,213 @@
         </LinearLayout>
     </FrameLayout>
 
+    <!-- 현장지휘관 진입지점 · 방향 지정 패널 (편집 모드에서만 표시) -->
     <LinearLayout
+        android:id="@+id/panel_entry_setup"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_card_mode_active"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tv_entry_coords"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="진입지점: X 7.5m, Y 1.5m   |   방향: 0° 북(N)"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="위 공간지도를 터치/드래그해 진입지점을 옮기고 슬라이더로 진입 방향을 맞추세요."
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
+
+        <!-- 빠른 출입구 스냅 버튼 행 -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/layout_door_presets"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <!-- 방향 각도 슬라이더 (0~359°) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="진입방향"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/seek_entry_heading"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="8dp"
+                android:layout_weight="1"
+                android:max="359" />
+
+            <TextView
+                android:id="@+id/tv_heading_value"
+                android:layout_width="54dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:text="0°"
+                android:textColor="@color/accent_blue"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 4방위 빠른 버튼 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_dir_north"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/bg_surface_elevated"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="북 0°"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btn_dir_east"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginHorizontal="2dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/bg_surface_elevated"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="동 90°"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btn_dir_south"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginHorizontal="2dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/bg_surface_elevated"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="남 180°"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btn_dir_west"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/bg_surface_elevated"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="서 270°"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- 취소 / DB 저장 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_cancel_entry"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/bg_surface_elevated"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="취소"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btn_save_entry"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="2"
+                android:backgroundTint="@color/accent_blue"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="진입지점 · 방향 DB 저장"
+                android:textColor="#090D16"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Gemma AI 분석 결과 목록 (DB 연동 및 설정 필터 적용) -->
+    <HorizontalScrollView
+        android:id="@+id/scroll_marker_list"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="8dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/gemma_marker_list"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <!-- 하단 전술 상세 카드 -->
+    <LinearLayout
+        android:id="@+id/card_bottom_detail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
         android:background="@drawable/bg_card_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="16dp">
+        android:padding="14dp">
 
         <FrameLayout
+            android:id="@+id/badge_card_container"
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="@color/rescue_red">
 
             <TextView
+                android:id="@+id/tv_card_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
@@ -124,7 +371,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="14dp"
+            android:layout_marginStart="12dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -132,17 +379,19 @@
                 android:id="@+id/tv_card_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="R-01 · 구조 대상"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tv_card_location"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="위치 X 3.52m / Y 3.48m   카메라 거리 12.4m"
+                android:layout_marginTop="3dp"
+                android:text="위치 X 0.0m / Y 0.0m"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
@@ -151,9 +400,30 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="위험도 높음   관측 시각 14:31:49"
+                android:text="위험도 긴급"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/tv_card_summary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text=""
+                android:textColor="@color/text_muted"
+                android:textSize="11sp" />
         </LinearLayout>
+
+        <ImageView
+            android:id="@+id/iv_card_snapshot"
+            android:layout_width="76dp"
+            android:layout_height="58dp"
+            android:layout_marginStart="8dp"
+            android:background="@color/bg_primary"
+            android:contentDescription="탐지 스냅샷"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>
