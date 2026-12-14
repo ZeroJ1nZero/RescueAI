@@ -1,4 +1,3 @@
-
 package com.example.rescueai;
 
 import com.google.gson.annotations.SerializedName;
@@ -50,8 +49,14 @@ public class GemmaAssessment {
 
     public double confidence;
 
+    @SerializedName("imu_raw")
+    public ImuRaw imuRaw;
+
     @SerializedName("snapshot_file")
     public String snapshotFile;
+
+    @SerializedName("snapshot_url")
+    public String snapshotUrl;
 
     public String model;
 
@@ -70,5 +75,20 @@ public class GemmaAssessment {
         public float[] screenBox;
 
         public String description;
+    }
+
+    public static class ImuRaw {
+        public ImuSample accel;
+        public ImuSample gyro;
+    }
+
+    public static class ImuSample {
+        public float[] value;
+
+        @SerializedName("time_us")
+        public long timeUs;
+
+        @SerializedName("dt_ms")
+        public double dtMs;
     }
 }

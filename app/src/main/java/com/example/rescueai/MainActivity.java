@@ -1,23 +1,26 @@
 package com.example.rescueai;
 
 import android.os.Bundle;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.graphics.Color;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
 
-
 /**
- * 메인 액티비티 (package: com.example.capston)
+ * 메인 액티비티
  * - 하단 커스텀 탭 네비게이션 (지도 / 카메라 / 설정) 관리
- * - MapSettingsState 공유를 통해 설정 변경 사항을 즉시 지도 뷰에 반영
+ * - MapSettingsState(SharedPreferences 영구 저장) 및 RescueMapRepository(로컬 SQLite DB) 공유
  */
 public class MainActivity extends AppCompatActivity {
 
     private final MapSettingsState settingsState = new MapSettingsState();
+    private RescueMapRepository mapRepository;
 
     private MapFragment mapFragment;
     private CameraFragment cameraFragment;
@@ -31,10 +34,25 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvTabCamera;
     private TextView tvTabSettings;
 
+    private boolean pendingOpenEntrySetup = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+
+        View rootView = findViewById(R.id.main_root_container);
+        if (rootView != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(rootView, (v, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return windowInsets;
+            });
+        }
+
+        settingsState.attachContext(this);
+        mapRepository = new RescueMapRepository(this);
+        mapRepository.ensureSeeded();
 
         mapFragment = new MapFragment();
         cameraFragment = new CameraFragment();
@@ -85,6 +103,20 @@ public class MainActivity extends AppCompatActivity {
         transaction.commit();
     }
 
+    /**
+     * 설정 화면 등에서 호출: 지도 탭으로 이동하면서 진입지점·방향 설정 모드를 즉시 연다.
+     */
+    public void openMapEntrySetup() {
+        pendingOpenEntrySetup = true;
+        switchTab(0);
+    }
+
+    public boolean consumePendingOpenEntrySetup() {
+        boolean val = pendingOpenEntrySetup;
+        pendingOpenEntrySetup = false;
+        return val;
+    }
+
     private void resetTabStyles() {
         tabMap.setBackgroundResource(android.R.color.transparent);
         tabCamera.setBackgroundResource(android.R.color.transparent);
@@ -98,5 +130,9 @@ public class MainActivity extends AppCompatActivity {
 
     public MapSettingsState getSettingsState() {
         return settingsState;
+    }
+
+    public RescueMapRepository getMapRepository() {
+        return mapRepository;
     }
 }
