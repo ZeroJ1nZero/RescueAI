@@ -117,3 +117,37 @@ def test_utf8_labels_duration_and_independent_submaps(tmp_path):
             r.points()
         assert len(r.points(submap_id=0))>0
         assert "point_submap_id" in r.manifest["datasets"]
+
+
+def _imu(stream, i):
+    return Sample(stream, np.array([i, i+.5, -i], np.float64), i, 1_000+i*5_000, host_monotonic_ns=7_000+i, time_us=i*5_000)
+
+
+def test_batched_imu_append_matches_per_sample_layout(tmp_path):
+    # Interleaved accel/gyro in one capture must land exactly as one-sample-per-capture writes.
+    samples=[_imu("accel" if i%2==0 else "gyro", i) for i in range(10)]
+    paths=[]
+    for label, captures in (("one", [Capture(imu=[s]) for s in samples]),
+                            ("batch", [Capture(imu=samples[:7]), Capture(imu=samples[7:])])):
+        out=tmp_path/label; out.mkdir()
+        recorder=RawRecorder(out,{"synthetic":True},{"version":"fixture"},{})
+        for capture in captures: recorder.append(capture)
+        recorder.close(); paths.append(out/"session.h5.partial")
+    with h5py.File(paths[0]) as a, h5py.File(paths[1]) as b:
+        for stream in ("accel","gyro"):
+            for field in ("data","frame_id","sensor_timestamp","host_monotonic_ns","time_us"):
+                np.testing.assert_array_equal(a[f"raw/imu/{stream}/{field}"][()], b[f"raw/imu/{stream}/{field}"][()])
+        assert list(b["raw/imu/accel/frame_id"][()])==[0,2,4,6,8]
+
+
+def test_batched_imu_rejects_bad_sample_before_writing(tmp_path):
+    out=tmp_path/"s"; out.mkdir()
+    recorder=RawRecorder(out,{"synthetic":True},{"version":"fixture"},{})
+    bad=_imu("accel",1); bad.sensor_timestamp=1.5
+    with pytest.raises(ValueError,match="integer"):
+        recorder.append(Capture(imu=[_imu("accel",0), bad]))
+    assert len(recorder.h5["raw/imu/accel/frame_id"])==0
+    with pytest.raises(ValueError,match="unsupported"):
+        recorder.append(Capture(imu=[_imu("accel",0), _imu("mag",1)]))
+    assert len(recorder.h5["raw/imu/accel/frame_id"])==0
+    recorder.close()

@@ -38,6 +38,8 @@ def sha256(path):
 
 
 def fsync_directory(path):
+    if os.name == "nt":  # Windows cannot open a directory for fsync; NTFS rename metadata is journaled
+        return
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -167,10 +169,16 @@ class RawRecorder:
         indices = []
         for name, sample in (("color", capture.color), ("depth", capture.depth)):
             indices.append(self._sample(name, sample) if sample is not None else None)
+        # One HDF5 resize/write per stream and field for the whole IMU batch: per-sample appends
+        # (~400/s, 5 datasets each) made the writer the capture bottleneck. Per-stream order is unchanged.
+        by_stream = {"accel": [], "gyro": []}
         for sample in capture.imu:
-            if sample.stream not in ("accel", "gyro"):
+            if sample.stream not in by_stream:
                 raise ValueError("unsupported IMU stream")
-            self._sample("imu/" + sample.stream, sample)
+            by_stream[sample.stream].append(sample)
+        for stream, samples in by_stream.items():
+            if samples:
+                self._samples("imu/" + stream, samples)
         if capture.depth is not None:
             append_array(self.h5["raw/synthetic_poses"], [vector_or_nan(capture.synthetic_pose,(4,4))])
         if capture.color is not None:
@@ -179,24 +187,34 @@ class RawRecorder:
         return tuple(indices)
 
     def _sample(self, name, sample):
+        return self._samples(name, [sample])
+
+    def _samples(self, name, samples):
+        """Validate every sample, then append the batch with one write per dataset."""
         g = self.h5["raw/"+name]
-        if not isinstance(sample.sensor_timestamp, (int,np.integer)):
-            raise ValueError("original sensor timestamp must be integer")
+        first = samples[0]
+        for sample in samples:
+            if not isinstance(sample.sensor_timestamp, (int,np.integer)):
+                raise ValueError("original sensor timestamp must be integer")
+            if sample.data.shape != first.data.shape or sample.data.dtype != first.data.dtype:
+                raise ValueError("stream profile/dtype changed within a session")
+            if sample.clock != first.clock or sample.timestamp_unit != first.timestamp_unit:
+                raise ValueError("stream clock/unit changed within a session")
+            if name == "depth" and (sample.depth_scale_m is None or not np.isfinite(sample.depth_scale_m) or sample.depth_scale_m <= 0):
+                raise ValueError("positive per-frame depth scale required")
         if "data" not in g:
-            self._dataset(g,"data",sample.data.shape,sample.data.dtype)
-        if sample.data.shape != g["data"].shape[1:] or sample.data.dtype != g["data"].dtype:
+            self._dataset(g,"data",first.data.shape,first.data.dtype)
+        if first.data.shape != g["data"].shape[1:] or first.data.dtype != g["data"].dtype:
             raise ValueError("stream profile/dtype changed within a session")
-        if "clock" in g.attrs and (g.attrs["clock"] != sample.clock or g.attrs["timestamp_unit"] != sample.timestamp_unit):
+        if "clock" in g.attrs and (g.attrs["clock"] != first.clock or g.attrs["timestamp_unit"] != first.timestamp_unit):
             raise ValueError("stream clock/unit changed within a session")
-        g.attrs.update(clock=sample.clock,timestamp_unit=sample.timestamp_unit,processing_time_unit="us")
-        if name == "depth" and (sample.depth_scale_m is None or not np.isfinite(sample.depth_scale_m) or sample.depth_scale_m <= 0):
-            raise ValueError("positive per-frame depth scale required")
-        index = append_array(g["data"],sample.data[None])
+        g.attrs.update(clock=first.clock,timestamp_unit=first.timestamp_unit,processing_time_unit="us")
+        index = append_array(g["data"],np.stack([s.data for s in samples]))
         for field in ("frame_id", "sensor_timestamp", "host_monotonic_ns", "time_us"):
-            append_array(g[field],[getattr(sample,field)])
+            append_array(g[field],[getattr(s,field) for s in samples])
         if name == "depth":
-            append_array(g["depth_scale_m"],[sample.depth_scale_m])
-        self.bytes_written += sample.data.nbytes
+            append_array(g["depth_scale_m"],[s.depth_scale_m for s in samples])
+        self.bytes_written += sum(s.data.nbytes for s in samples)
         return index
 
     def event(self, event):
@@ -332,7 +350,7 @@ class Exporter:
             validate_hdf5(f,result)
             f.attrs["finalized"]=True
             f.flush()
-        with temp.open("rb") as stream: os.fsync(stream.fileno())
+        with temp.open("r+b") as stream: os.fsync(stream.fileno())  # writable handle: Windows rejects fsync on read-only handles
         final=directory/"session.h5"
         temp.rename(final)
         fsync_directory(directory)

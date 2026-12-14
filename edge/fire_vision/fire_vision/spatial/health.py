@@ -1,8 +1,34 @@
 """Bounded-memory counters. Rates refer to this host run, not target estimates."""
 import platform
-import resource
 import threading
 import time
+
+try:
+    import resource
+except ImportError:  # Windows: no resource module
+    resource = None
+
+
+def _peak_memory_bytes():
+    if resource is not None:
+        rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(rss if platform.system()=="Darwin" else rss*1024)
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_=[("cb",wintypes.DWORD),("PageFaultCount",wintypes.DWORD),
+                  ("PeakWorkingSetSize",ctypes.c_size_t),("WorkingSetSize",ctypes.c_size_t),
+                  ("QuotaPeakPagedPoolUsage",ctypes.c_size_t),("QuotaPagedPoolUsage",ctypes.c_size_t),
+                  ("QuotaPeakNonPagedPoolUsage",ctypes.c_size_t),("QuotaNonPagedPoolUsage",ctypes.c_size_t),
+                  ("PagefileUsage",ctypes.c_size_t),("PeakPagefileUsage",ctypes.c_size_t)]
+    counters=Counters(); counters.cb=ctypes.sizeof(Counters)
+    psapi=ctypes.WinDLL("psapi"); kernel32=ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype=wintypes.HANDLE
+    psapi.GetProcessMemoryInfo.argtypes=[wintypes.HANDLE,ctypes.POINTER(Counters),wintypes.DWORD]
+    if not psapi.GetProcessMemoryInfo(kernel32.GetCurrentProcess(),ctypes.byref(counters),counters.cb):
+        return None
+    return int(counters.PeakWorkingSetSize)
 
 
 class HealthMonitor:
@@ -59,10 +85,9 @@ class HealthMonitor:
             elapsed=max(time.monotonic()-self.started,1e-9)
             n=self.counters["analysis_frames"]
             inferences=self.counters["inferences"]
-            rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             return {**self.counters,"elapsed_s":elapsed,"capture_fps":self.counters["depth_frames"]/elapsed,
                     "inference_fps":self.counters["inferences"]/elapsed,"ssd_payload_bytes_per_s":self.counters["raw_bytes"]/elapsed,
-                    "queue_peak":dict(self.peaks),"memory_peak_bytes":int(rss if platform.system()=="Darwin" else rss*1024),
+                    "queue_peak":dict(self.peaks),"memory_peak_bytes":_peak_memory_bytes(),
                     "inference_latency_mean_ms":self.totals["inference_latency_ms"]/inferences if inferences else None,
                     "inference_latency_max_ms":self.maximum_latency if inferences else None,
                     "valid_depth_ratio":self.totals["valid_depth_ratio"]/n if n else None,
