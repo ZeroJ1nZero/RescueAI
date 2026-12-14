@@ -91,34 +91,22 @@ public class MissionWebSocketClient {
         });
     }
 
+    /** 서버 이벤트는 "type" 키 (명세 6·10장). AI_MARKER_ALERT의 위치는 coord{x,y,z} (m) */
     private void parseRealtimeMessage(String jsonText) {
         try {
             JSONObject root = new JSONObject(jsonText);
-            String eventType = root.optString("event", "");
-
-            if ("LOCATION_UPDATE".equals(eventType)) {
-                float x = (float) root.optDouble("x", 1.10);
-                float y = (float) root.optDouble("y", 0.65);
-                float z = (float) root.optDouble("z", 0.0);
-                int frameId = root.optInt("frame_id", 1042);
-                float yaw = (float) root.optDouble("yaw", 0.0);
-
-                mainHandler.post(() -> {
-                    if (listener != null) listener.onLocationUpdate(x, y, z, frameId, yaw);
-                });
-            } else if ("AI_MARKER_ALERT".equals(eventType)) {
-                String markerId = root.optString("marker_id", "R-01");
-                String poiType = root.optString("poi_type", "PERSON_RESCUE");
-                String hazardLevel = root.optString("hazard_level", "CRITICAL");
-                String desc = root.optString("description", "구조 대상 탐지");
-                float x = (float) root.optDouble("coord_x", 3.52);
-                float y = (float) root.optDouble("coord_y", 3.48);
-                float dist = (float) root.optDouble("distance_m", 12.4);
-                float temp = (float) root.optDouble("ambient_temp", 82.0);
-
+            String eventType = root.optString("type", root.optString("event", ""));
+            if ("AI_MARKER_ALERT".equals(eventType)) {
+                JSONObject coord = root.optJSONObject("coord");
+                String markerId = "#" + root.optInt("assessment_id", 0);
+                String poiType = root.optString("poi_type", "");
+                String hazardLevel = root.optString("hazard_level", "");
+                String desc = root.optString("summary", "");
+                float x = coord != null ? (float) coord.optDouble("x", 0) : 0f;
+                float y = coord != null ? (float) coord.optDouble("y", 0) : 0f;
                 mainHandler.post(() -> {
                     if (listener != null) {
-                        listener.onAiMarkerAlert(markerId, poiType, hazardLevel, desc, x, y, dist, temp);
+                        listener.onAiMarkerAlert(markerId, poiType, hazardLevel, desc, x, y, Float.NaN, Float.NaN);
                     }
                 });
             }
@@ -132,6 +120,28 @@ public class MissionWebSocketClient {
             webSocket.close(1000, "Client closing");
             webSocket = null;
         }
+    }
+
+    /** 서버 주소 (에뮬레이터 http://10.0.2.2:8000, 실기기는 서버 PC의 Wi-Fi IP). 설정 화면에서 바꾸고 저장 */
+    public static String getBaseUrl() { return baseUrl; }
+    public static void setBaseUrl(String url) {
+        if (url == null) return;
+        String u = url.trim();
+        if (u.isEmpty()) return;
+        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        baseUrl = u;
+    }
+
+    private static final String PREFS = "rescue_server";
+
+    public static void loadBaseUrl(android.content.Context c) {
+        setBaseUrl(c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString("base_url", baseUrl));
+    }
+
+    public static void saveBaseUrl(android.content.Context c, String url) {
+        setBaseUrl(url);
+        c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putString("base_url", baseUrl).apply();
     }
 
     public static String getTerminalId() { return terminalId; }

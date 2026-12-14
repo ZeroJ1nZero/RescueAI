@@ -34,12 +34,22 @@ public final class SnapshotPreviewDialog {
         if (context == null || snapshotFile == null || snapshotFile.trim().isEmpty()) {
             return null;
         }
-        String assetPath = snapshotFile.startsWith("gemma/") ? snapshotFile : ("gemma/" + snapshotFile);
-        try (InputStream is = context.getAssets().open(assetPath)) {
-            Bitmap decoded = BitmapFactory.decodeStream(is);
-            if (decoded == null) return null;
-            Bitmap mutable = decoded.copy(Bitmap.Config.ARGB_8888, true);
-            if (decoded != mutable) decoded.recycle();
+        try {
+            Bitmap mutable;
+            if (ServerImageCache.isServerPath(snapshotFile)) {
+                // 서버 스냅샷: 캐시에 있을 때만 (없으면 호출한 쪽이 ServerImageCache.fetch 후 다시 부름)
+                Bitmap cached = ServerImageCache.get(snapshotFile);
+                if (cached == null) return null;
+                mutable = cached.copy(Bitmap.Config.ARGB_8888, true);
+            } else {
+                String assetPath = snapshotFile.startsWith("gemma/") ? snapshotFile : ("gemma/" + snapshotFile);
+                try (InputStream is = context.getAssets().open(assetPath)) {
+                    Bitmap decoded = BitmapFactory.decodeStream(is);
+                    if (decoded == null) return null;
+                    mutable = decoded.copy(Bitmap.Config.ARGB_8888, true);
+                    if (decoded != mutable) decoded.recycle();
+                }
+            }
 
             if (detectedObjects != null && !detectedObjects.isEmpty()) {
                 Canvas canvas = new Canvas(mutable);
@@ -117,7 +127,7 @@ public final class SnapshotPreviewDialog {
         tvMeta.setPadding(0, 10 * dp, 0, 4 * dp);
         tvMeta.setTextSize(13f);
         tvMeta.setText(String.format(Locale.KOREA,
-                "건물 좌표: X %.1fm / Y %.1fm (거리 %.1fm)\n위험도: %s | 프레임 #%d | 관측 시각: %s",
+                "지도 좌표: X %.1fm / Y %.1fm (현재 위치에서 %.1fm)\n위험도: %s | 프레임 #%d | 관측 시각: %s",
                 node.getPosXMeter(), node.getPosYMeter(), node.getCameraDistM(),
                 node.getRiskLevel().getLabel(), node.getFrameId(), node.getObservedTime()));
         root.addView(tvMeta);

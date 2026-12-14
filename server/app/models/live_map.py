@@ -12,7 +12,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Double, JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -96,15 +96,15 @@ class LiveAlignment(Base):
     live_session_id: Mapped[int] = mapped_column(
         ForeignKey("live_sessions.live_session_id", ondelete="CASCADE"), nullable=False)
     submap_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    entry_latitude: Mapped[float] = mapped_column(Float, nullable=False)   # submap 원점(진입 지점)의 위도
-    entry_longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    entry_latitude: Mapped[float] = mapped_column(Double, nullable=False)   # submap 원점(진입 지점)의 위도
+    entry_longitude: Mapped[float] = mapped_column(Double, nullable=False)
     heading_deg: Mapped[float] = mapped_column(Float, nullable=False)       # submap +X(진입 방향)의 방위, 진북 기준 시계 방향
     floor: Mapped[int] = mapped_column(Integer, nullable=False)
     # 현장책임자가 실제로 찍은 값 (anchor=current: 그 순간 대원 위치·방향 / origin: submap 원점)
     anchor: Mapped[str] = mapped_column(String(16), nullable=False, default="current")
     anchor_seq: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # anchor=current일 때 기준 경로 점
-    input_latitude: Mapped[float] = mapped_column(Float, nullable=False)
-    input_longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    input_latitude: Mapped[float] = mapped_column(Double, nullable=False)
+    input_longitude: Mapped[float] = mapped_column(Double, nullable=False)
     input_heading_deg: Mapped[float] = mapped_column(Float, nullable=False)
     set_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.user_id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

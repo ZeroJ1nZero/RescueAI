@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional, List, TYPE_CHECKING
-from sqlalchemy import String, Integer, Float, Text, DateTime, ForeignKey
+from sqlalchemy import Double, String, Integer, Float, Text, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
@@ -17,8 +17,8 @@ class Building(Base):
     floors_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # 모바일 지도 앱용 건물 실외 GPS 좌표
-    latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    latitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.utcnow,

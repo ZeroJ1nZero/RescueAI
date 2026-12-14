@@ -258,7 +258,7 @@ public class SpatialMapCanvasView extends View {
             @Override
             public boolean onScale(ScaleGestureDetector detector) {
                 scaleFactor *= detector.getScaleFactor();
-                scaleFactor = Math.max(0.7f, Math.min(scaleFactor, 3.0f));
+                scaleFactor = Math.max(0.7f, Math.min(scaleFactor, MAX_SCALE));
                 invalidate();
                 return true;
             }
@@ -371,8 +371,24 @@ public class SpatialMapCanvasView extends View {
         return false;
     }
 
+    private boolean isServerPreset() {
+        return layoutPreset != null && layoutPreset.startsWith("SERVER_");
+    }
+
     private void rebuildDoorsForPreset() {
         currentDoors.clear();
+        if (isServerPreset()) {
+            // 서버 정렬의 진입점 = 출입구 (진입 방향에 수직인 1.8 m 문)
+            double h = Math.toRadians(entryHeadingDeg);
+            float dx = (float) Math.cos(h) * 0.9f, dy = (float) -Math.sin(h) * 0.9f;  // 진입 방향의 수직 (동·북)
+            CoordinateTransform.NormPoint a = CoordinateTransform.buildingToNormalized(
+                    entryEastM + dx, entryNorthM + dy, widthMeter, heightMeter);
+            CoordinateTransform.NormPoint b = CoordinateTransform.buildingToNormalized(
+                    entryEastM - dx, entryNorthM - dy, widthMeter, heightMeter);
+            currentDoors.add(new SpatialMapModels.DoorMarker("진입구", a.normX, a.normY, b.normX, b.normY,
+                    entryEastM / widthMeter, entryNorthM / heightMeter, entryHeadingDeg, false));
+            return;
+        }
         if ("CORRIDOR_B".equalsIgnoreCase(layoutPreset)) {
             currentDoors.add(new SpatialMapModels.DoorMarker("서측 주출입구", 0.0f, 0.44f, 0.0f, 0.56f, 0.05f, 0.50f, 90f, false));
             currentDoors.add(new SpatialMapModels.DoorMarker("동측 비상구", 1.0f, 0.44f, 1.0f, 0.56f, 0.95f, 0.50f, 270f, true));
@@ -627,11 +643,15 @@ public class SpatialMapCanvasView extends View {
         float h = getHeight();
         if (w <= 0f || h <= 0f) return;
 
-        MapRect mapRect = computeMapRect(w, h);
+        // 확대·이동은 좌표에만 적용 (canvas.scale을 쓰면 마커·글자·선 굵기까지 커져 크게 확대할 수 없음).
+        // 화면 = (기준 좌표 - 중심) × 배율 + 중심 + 이동 — screenToCanvasCoords의 역변환과 같은 식
+        MapRect base = computeMapRect(w, h);
+        MapRect mapRect = new MapRect(
+                (base.left - w / 2f) * scaleFactor + w / 2f + translateX,
+                (base.top - h / 2f) * scaleFactor + h / 2f + translateY,
+                base.width * scaleFactor, base.height * scaleFactor);
 
         canvas.save();
-        canvas.translate(translateX, translateY);
-        canvas.scale(scaleFactor, scaleFactor, w / 2f, h / 2f);
 
         // 1. 건물 도면 + 격자 + 내부 벽체 + 계단
         drawBuildingFloorPlan(canvas, mapRect);
@@ -681,6 +701,26 @@ public class SpatialMapCanvasView extends View {
         for (float my = stepM; my < heightMeter; my += stepM) {
             float sy = r.bottom - (my / heightMeter) * r.height;
             canvas.drawLine(r.left, sy, r.right, sy, gridPaint);
+        }
+
+        // 서버 건물 외곽선 (현장 설정에서 OSM 위에 그린 것) — 내부 방 구획은 모름
+        if (isServerPreset()) {
+            List<float[]> outline = currentSnapshot != null ? currentSnapshot.outlineEN : null;
+            if (ServerSnapshotBuilder.PRESET_OUTLINE.equals(layoutPreset) && outline != null && outline.size() >= 3) {
+                Path poly = new Path();
+                for (int i = 0; i < outline.size(); i++) {
+                    float[] en = outline.get(i);
+                    float sx = r.left + (en[0] / widthMeter) * r.width;
+                    float sy = r.bottom - (en[1] / heightMeter) * r.height;
+                    if (i == 0) poly.moveTo(sx, sy); else poly.lineTo(sx, sy);
+                }
+                poly.close();
+                canvas.drawPath(poly, roomFillPaint);
+                canvas.drawPath(poly, wallOuterPaint);
+            } else {
+                canvas.drawText("건물 외곽선 · 진입점 미설정 (세션 좌표)", r.left + 12f, r.bottom - 14f, roomTextPaint);
+            }
+            return;
         }
 
         // 프리셋별 내부 방 구획
@@ -969,6 +1009,26 @@ public class SpatialMapCanvasView extends View {
      * 고온 구역(HIGH_TEMP_ZONE)을 피해 우회하도록 계산한다.
      */
     private void drawSafeRoute(Canvas canvas, MapRect r) {
+        if (isServerPreset()) {
+            // 안전 경로 = 현재 위치에서 지나온 길을 거슬러 진입구까지 (실제로 통과한 길). 1 m 간격으로 단순화
+            if (transformedTrajectory.isEmpty()) return;
+            Path back = new Path();
+            float minStep = r.width / Math.max(1f, widthMeter);  // 약 1 m
+            float lastX = Float.NaN, lastY = Float.NaN;
+            for (int i = transformedTrajectory.size() - 1; i >= 0; i--) {
+                CoordinateTransform.NormPoint np = transformedTrajectory.get(i);
+                float sx = r.left + r.width * np.normX, sy = r.top + r.height * np.normY;
+                if (Float.isNaN(lastX)) { back.moveTo(sx, sy); lastX = sx; lastY = sy; continue; }
+                if (Math.hypot(sx - lastX, sy - lastY) < minStep && i > 0) continue;
+                back.lineTo(sx, sy);
+                lastX = sx; lastY = sy;
+            }
+            CoordinateTransform.NormPoint entry =
+                    CoordinateTransform.buildingToNormalized(entryEastM, entryNorthM, widthMeter, heightMeter);
+            back.lineTo(r.left + r.width * entry.normX, r.top + r.height * entry.normY);
+            canvas.drawPath(back, safeRoutePaint);
+            return;
+        }
         CoordinateTransform.NormPoint entryNorm =
                 CoordinateTransform.buildingToNormalized(entryEastM, entryNorthM, widthMeter, heightMeter);
 
@@ -1025,7 +1085,9 @@ public class SpatialMapCanvasView extends View {
     private void drawCameraFov(Canvas canvas, MapRect r) {
         float cx = r.left + r.width * cameraNormPos.normX;
         float cy = r.top + r.height * cameraNormPos.normY;
-        float radius = Math.min(r.width, r.height) * 0.18f;
+        // 시야 약 4 m (화면 60~240 px 사이) — 확대해도 화면을 덮지 않게
+        float pxPerM = r.width / Math.max(1f, widthMeter);
+        float radius = Math.max(60f, Math.min(240f, 4f * pxPerM));
 
         // Android Canvas 각도: 0°=+X(동), 시계 방향 증가.
         // worldHeadingDeg: 0°=북(-Y), 90°=동(+X) → canvasAngle = worldHeadingDeg - 90°
@@ -1266,13 +1328,46 @@ public class SpatialMapCanvasView extends View {
         }
     }
 
+    /** 큰 건물 외곽선 안의 작은 경로도 볼 수 있게 (서버 외곽선은 수십~수백 m) */
+    private static final float MAX_SCALE = 20f;
+
+    /**
+     * 이동 경로·마커가 모두 보이게 확대·이동 (건물 전체가 아니라 자료가 있는 곳).
+     * 자료가 없으면 전체 보기.
+     */
+    public void focusOnData() {
+        float w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) { resetCameraCenter(); return; }
+        MapRect r = computeMapRect(w, h);
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        int n = 0;
+        for (CoordinateTransform.NormPoint np : transformedTrajectory) {
+            float x = r.left + r.width * np.normX, y = r.top + r.height * np.normY;
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+            n++;
+        }
+        for (SpatialNode node : nodes) {
+            float x = r.left + r.width * node.getMapX(), y = r.top + r.height * node.getMapY();
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+            n++;
+        }
+        if (n == 0) { resetCameraCenter(); return; }
+        float bw = Math.max(maxX - minX, 1f), bh = Math.max(maxY - minY, 1f);
+        float s = Math.min(w * 0.75f / bw, h * 0.7f / bh);
+        scaleFactor = Math.max(0.7f, Math.min(s, MAX_SCALE));
+        float cx = (minX + maxX) / 2f, cy = (minY + maxY) / 2f;
+        translateX = -(cx - w / 2f) * scaleFactor;
+        translateY = -(cy - h / 2f) * scaleFactor;
+        invalidate();
+    }
+
     public void zoomIn() {
-        scaleFactor = Math.min(scaleFactor + 0.2f, 3.0f);
+        scaleFactor = Math.min(scaleFactor * 1.4f, MAX_SCALE);
         invalidate();
     }
 
     public void zoomOut() {
-        scaleFactor = Math.max(scaleFactor - 0.2f, 0.7f);
+        scaleFactor = Math.max(scaleFactor / 1.4f, 0.7f);
         invalidate();
     }
 
