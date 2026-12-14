@@ -11,7 +11,6 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- 상단 헤더: 뒤로가기 + 설정 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -31,18 +30,16 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:text="설정"
+                android:text="설정 및 데이터 출처"
                 android:textColor="@color/text_primary"
                 android:textSize="18sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 섹션 1: 지도 표시 설정 -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="지도 표시 설정"
+            android:text="데이터 소스 (FakeRepository / 실서버)"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -50,124 +47,158 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_card_surface"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/sw_offline_fake_repo"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:checked="true"
+                android:text="오프라인 패키지 모드 (assets/api/*.json)"
+                android:textColor="@color/text_primary" />
+
+            <EditText
+                android:id="@+id/et_server_url"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:hint="서버 주소 (http://10.0.2.2:8000)"
+                android:inputType="textUri"
+                android:text="http://10.0.2.2:8000"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/et_terminal_id"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:hint="단말 ID (TAB-HQ-001)"
+                android:text="TAB-HQ-001"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/et_mission_id"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:hint="작전 ID (미션 2 = UPO 시험)"
+                android:inputType="number"
+                android:text="2"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btn_save_server_config"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="@color/accent_blue"
+                android:text="설정 저장 및 서버 인증"
+                android:textColor="#090D16"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="마커 · 경로 표시 필터 (3.4장 시맨틱 컬러)"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
             android:paddingHorizontal="16dp"
             android:paddingVertical="8dp">
 
             <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/sw_rescue_target"
+                android:id="@+id/sw_high_temp"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:checked="true"
-                android:text="구조 대상"
+                android:text="화점 (FIRE_HOTSPOT · 빨강 · 미션2 오탐 주의)"
                 android:textColor="@color/text_primary" />
 
             <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/sw_high_temp"
+                android:id="@+id/sw_rescue_target"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:checked="true"
-                android:text="고온 구역"
+                android:text="구조 대상 (PERSON_RESCUE · 주황)"
                 android:textColor="@color/text_primary" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/sw_obstacle"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:checked="true"
-                android:text="장애물 · 경고"
+                android:text="장애물 (OBSTACLE_HAZARD · 보라)"
                 android:textColor="@color/text_primary" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/sw_safe_route"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:checked="true"
-                android:text="안전 경로"
-                android:textColor="@color/text_primary" />
-
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/sw_camera_pos"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:checked="true"
-                android:text="카메라 · 현재 위치"
-                android:textColor="@color/text_primary" />
-
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/sw_door_exit"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:checked="true"
-                android:text="문 · 출입구"
-                android:textColor="@color/text_primary" />
-        </LinearLayout>
-
-        <!-- 섹션 3: 표시 옵션 -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="표시 옵션"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_card_surface"
-            android:orientation="vertical"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="8dp">
-
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/sw_object_id"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:checked="true"
-                android:text="물체 ID 표시"
-                android:textColor="@color/text_primary" />
-
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/sw_distance"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:checked="true"
-                android:text="거리 표시"
+                android:text="안전 경로 마커 (SAFE_PATH · 초록)"
                 android:textColor="@color/text_primary" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/sw_movement_route"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="46dp"
                 android:checked="true"
-                android:text="이동 경로 표시"
-                android:textColor="@color/text_primary" />
-
-            <androidx.appcompat.widget.SwitchCompat
-                android:id="@+id/sw_observed_time"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:checked="false"
-                android:text="관측 시각 표시"
+                android:text="로봇/대원 이동 경로 (trajectory)"
                 android:textColor="@color/text_primary" />
         </LinearLayout>
 
-        <!-- 하단 버튼 2종 (전체 표시 | 기본값 복원) -->
+        <!-- 2장 2번 필수: 출처 및 라이선스 고지 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_card_surface"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="공개 데이터셋 출처 및 라이선스 (비상업 시험용)"
+                android:textColor="@color/accent_blue"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="• 데이터: UPO Into the smoke (experiment_7)
+• 라이선스: CC BY-NC-SA 3.0 (외부 배포·상업 이용 금지)
+• 인용: D. Alejo, R. Rey et al., ROBOT2022, Springer, 2023
+• 주의: Gemini 2 실측 데이터가 아니며, 휠 오도메트리 누적 오차 및 레이더 다중반사 잡음이 포함됩니다."
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btn_show_all"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="44dp"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_blue_bg"
@@ -177,13 +208,12 @@
             <Button
                 android:id="@+id/btn_reset_default"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
+                android:layout_height="44dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/bg_surface_elevated"
                 android:text="기본값 복원"
                 android:textColor="@color/text_primary" />
         </LinearLayout>
-
     </LinearLayout>
 </ScrollView>

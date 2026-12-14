@@ -1,0 +1,11 @@
+{
+  "status": "unset",
+  "entry_latitude": null,
+  "entry_longitude": null,
+  "entry_heading_deg": null,
+  "offset_east_m": null,
+  "offset_north_m": null,
+  "building_id": null,
+  "outline_source": null,
+  "note": "건물 외곽선 정렬 미구현 — 세션 좌표만 사용"
+}

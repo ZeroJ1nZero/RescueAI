@@ -11,7 +11,6 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- 상단 타이틀 & 카메라 연결됨 상태 배지 -->
         <RelativeLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
@@ -20,238 +19,215 @@
                 android:id="@+id/tv_cam_header"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="카메라"
+                android:text="Gemini 2 현장 카메라"
                 android:textColor="@color/text_primary"
-                android:textSize="22sp"
+                android:textSize="18sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_below="@id/tv_cam_header"
-                android:layout_marginTop="4dp"
-                android:text="현장 데이터 수집"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
-
-            <TextView
+                android:id="@+id/tv_badge_session_result"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_alignParentEnd="true"
                 android:background="@drawable/bg_card_surface"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="6dp"
-                android:text="● 카메라 연결됨"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp" />
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="● GEMINI 2 LIVE"
+                android:textColor="@color/accent_blue"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </RelativeLayout>
 
-        <!-- 모드 선택 카드 2종 (라이브 카메라 | 파일 업로드) -->
+        <!-- 실시간 Gemini 2 촬영 ↔ 미션 2 마커 스냅샷 전환 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="10dp"
             android:orientation="horizontal">
 
-            <LinearLayout
-                android:id="@+id/card_mode_live"
+            <Button
+                android:id="@+id/btn_mode_live_camera"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="38dp"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_card_mode_active"
-                android:orientation="vertical"
-                android:padding="14dp">
+                android:backgroundTint="@color/accent_blue_bg"
+                android:text="실시간 카메라 (Gemini 2)"
+                android:textColor="@color/accent_blue"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="라이브 카메라"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="사진 · 동영상 촬영"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/card_mode_upload"
+            <Button
+                android:id="@+id/btn_mode_marker_snapshot"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_card_surface"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="파일 업로드"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="도면 · 이미지 · 영상 · JSON"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp" />
-            </LinearLayout>
+                android:backgroundTint="@color/bg_surface"
+                android:text="마커 스냅샷 기록"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 카메라 프리뷰 영역 (CameraX PreviewView 호환) -->
+        <!-- 미션 2 FIRE_HOTSPOT 오탐 안내 배너 (스냅샷 모드에서 화점 선택 시만 표시) -->
+        <TextView
+            android:id="@+id/tv_false_positive_notice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="#33EF4444"
+            android:padding="10dp"
+            android:text="⚠ [미션 2 시험 데이터 주의] 실제 UPO 영상에는 화염이 없으며, 화점(FIRE_HOTSPOT) 32건은 Gemma 지시문 개선 전 오탐입니다."
+            android:textColor="#FCA5A5"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="260dp"
-            android:layout_marginTop="16dp"
+            android:layout_height="240dp"
+            android:layout_marginTop="12dp"
             android:background="@drawable/bg_card_surface"
-            android:padding="12dp">
+            android:padding="8dp">
+
+            <ImageView
+                android:id="@+id/iv_snapshot_preview"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="Gemini 2 카메라 및 스냅샷 뷰"
+                android:scaleType="fitCenter" />
 
             <TextView
+                android:id="@+id/tv_frame_info"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@color/bg_primary"
-                android:paddingHorizontal="10dp"
+                android:paddingHorizontal="8dp"
                 android:paddingVertical="4dp"
-                android:text="● LIVE  후면"
+                android:text="Orbbec Gemini 2 | AI_OVERLAY | 1280x800"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="bottom|center_horizontal"
-                android:background="@color/bg_primary"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="4dp"
-                android:text="1x"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp" />
         </FrameLayout>
 
-        <!-- 셔터 컨트롤 바 (최근 촬영 2 | 사진 촬영 | 동영상 녹화) -->
+        <!-- Gemini 2 실시간 카메라 제어 패널 (스트림 모드 + 즉시 촬영 셔터) -->
         <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="최근 촬영 (2)"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-
-            <View
-                android:id="@+id/btn_shutter_photo"
-                android:layout_width="64dp"
-                android:layout_height="64dp"
-                android:background="@android:color/white" />
-
-            <TextView
-                android:id="@+id/btn_record_video"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="● 동영상 녹화"
-                android:textColor="@color/fire_orange"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <!-- 선택한 자료 리스트 (현장_사진_01.jpg / 현장_영상_01.mp4) -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="22dp"
-            android:text="선택한 자료  2"
-            android:textColor="@color/text_primary"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
+            android:id="@+id/layout_live_camera_controls"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:background="@drawable/bg_card_surface"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="12dp">
 
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="현장_사진_01.jpg"
-                android:textColor="@color/text_primary"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_filter_rgb"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/bg_surface_elevated"
+                    android:text="RGB"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_filter_depth"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/bg_surface_elevated"
+                    android:text="Depth(m)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_filter_ai"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/accent_blue_bg"
+                    android:text="AI 오버레이"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_capture_photo"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="10dp"
+                android:backgroundTint="@color/fire_orange"
+                android:text="즉시 촬영 및 Gemma AI 분석 전송"
+                android:textColor="@android:color/white"
                 android:textSize="13sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="JPG · 3.2 MB   |   업로드 대기"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_card_surface"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card_mode_active"
             android:orientation="vertical"
             android:padding="14dp">
 
             <TextView
+                android:id="@+id/tv_assessment_summary"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="현장_영상_01.mp4"
+                android:text="실시간 Gemini 2 현장 카메라 대기 중"
                 android:textColor="@color/text_primary"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/tv_assessment_coord"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="MP4 · 00:18 · 24.6 MB   |   업로드 대기"
+                android:layout_marginTop="4dp"
+                android:text="RGB + Depth(m) 실시간 스트림"
+                android:textColor="@color/accent_blue"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tv_assessment_action"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="즉시 촬영 버튼으로 스냅샷 캡처 및 AI 위험 분석 실행"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 공간지도 생성 요청 CTA 버튼 -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="최근 촬영 · Gemma 분석 기록 (/ai-assessments)"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/layout_assessment_list"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
         <Button
             android:id="@+id/btn_request_spatial_map"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="20dp"
+            android:layout_height="48dp"
+            android:layout_marginTop="16dp"
             android:backgroundTint="@color/accent_blue"
-            android:text="공간지도 생성 요청"
+            android:text="분석 기록 새로고침 (/ai-assessments)"
             android:textColor="#090D16"
-            android:textSize="15sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:text="자료 전송 후 서버에 공간지도 생성을 요청합니다."
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
-
     </LinearLayout>
 </ScrollView>
