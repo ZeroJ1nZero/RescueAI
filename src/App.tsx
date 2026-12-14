@@ -1,1945 +1,2414 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Flame,
-  Wifi,
-  Plus,
-  Minus,
-  Crosshair,
-  Layers,
-  Map as MapIcon,
-  Camera,
-  Settings,
-  ArrowLeft,
   AlertTriangle,
-  Route,
-  DoorOpen,
-  Eye,
-  RotateCcw,
-  RefreshCw,
-  ShieldCheck,
-  Radio,
+  Aperture,
+  BookOpen,
+  Camera,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Copy,
-  Check,
-  Terminal,
-  Activity,
-  FileCode,
+  Crosshair,
+  Download,
+  FileCode2,
+  Flame,
   FolderOpen,
-  Smartphone,
+  GitBranch,
+  Info,
+  Layers,
+  Map as MapIcon,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
   Server,
-  ExternalLink
+  Settings,
+  SlidersHorizontal,
+  Video,
+  VideoOff,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { ANDROID_PROJECT_FILES, AndroidCodeFile } from './data/androidCodeData';
+import {
+  AiAssessmentItem,
+  MISSION2_ASSESSMENTS,
+  MISSION2_SESSION_MAP,
+  MarkerCluster,
+  PlacedAssessment,
+  SessionMapDetail,
+  computeProjection,
+  formatUnixMsTime,
+  getPoiColor,
+  getPoiLabel,
+  poseAt,
+} from './data/mission2SampleData';
 
-// ---------------------------------------------------------------------------
-// Types & Real Repository Data (ZeroJ1nZero/RescueAI server/ & edge/fire_vision)
-// ---------------------------------------------------------------------------
+type PhoneScreen = 'splash' | 'map' | 'camera' | 'settings';
+type RightTab = 'code' | 'backend' | 'checklist';
+type PackageName = 'com.example.rescueai' | 'com.example.capston';
 
-export type ScreenTab = 'splash' | 'map' | 'camera' | 'settings';
-
-export interface DetectedObjectItem {
-  class: 'person' | 'fire' | 'smoke' | 'obstacle' | 'chair' | 'door' | 'stairs' | 'other';
-  screen_box: [number, number, number, number]; // [x1, y1, x2, y2] in 640x480 original snapshot pixels
-  description: string;
+interface PoiFilterState {
+  FIRE_HOTSPOT: boolean;
+  PERSON_RESCUE: boolean;
+  OBSTACLE_HAZARD: boolean;
+  SAFE_PATH: boolean;
 }
 
-export interface AiAssessmentItem {
-  assessment_id: number;
-  mission_id: number;
-  device_id: string;
-  timestamp: number; // Unix ms
-  observed_time: string;
-  frame_id: number;
-  hazard_level: 'CRITICAL' | 'WARNING' | 'NORMAL' | 'UNKNOWN';
-  poi_type: 'PERSON_RESCUE' | 'FIRE_HOTSPOT' | 'OBSTACLE_HAZARD' | 'SAFE_PATH';
-  title: string;
-  situation_summary: string;
-  action_recommendation: string;
-  coord_x: number; // 2D frame pixel X (Section 9.8)
-  coord_y: number; // 2D frame pixel Y (Section 9.8)
-  snapshot_url: string;
-  detected_objects: DetectedObjectItem[];
-}
-
-export interface SpatialNodeItem {
-  id: string;
-  assessmentId: number;
-  title: string;
-  type: 'RESCUE_TARGET' | 'HIGH_TEMP_ZONE' | 'OBSTACLE_WARN' | 'CAMERA_POS' | 'FIREFIGHTER';
-  riskLevel: '긴급' | '높음' | '주의' | '정상';
-  hazardApiCode: 'CRITICAL' | 'WARNING' | 'NORMAL';
-  mapX: number; // % 0-100
-  mapY: number; // % 0-100
-  frameCoordX: number; // 2D frame pixel X (docs/api_specification.md 9.8)
-  frameCoordY: number; // 2D frame pixel Y (docs/api_specification.md 9.8)
-  observedTime: string;
-  isLatest: boolean;
-  actionRecommendation: string;
-  snapshotUrl?: string;
-}
-
-export interface MapSettings {
-  showRescueTarget: boolean;
-  showHighTempZone: boolean;
-  showObstacleWarn: boolean;
-  showSafeRoute: boolean;
-  showCameraPos: boolean;
-  showDoorExit: boolean;
-  riskFilter: '전체' | '긴급' | '높음' | '주의' | '정상';
-  objectTypeFilter: '전체' | '구조 대상' | '고온 위험' | '장애물';
-  timeFilter: '최신' | '전체';
-  showObjectId: boolean;
-  showDistance: boolean;
-  showMovementRoute: boolean;
-  showObservedTime: boolean;
-}
-
-const DEFAULT_SETTINGS: MapSettings = {
-  showRescueTarget: true,
-  showHighTempZone: true,
-  showObstacleWarn: true,
-  showSafeRoute: true,
-  showCameraPos: true,
-  showDoorExit: true,
-  riskFilter: '전체',
-  objectTypeFilter: '전체',
-  timeFilter: '최신',
-  showObjectId: true,
-  showDistance: true,
-  showMovementRoute: true,
-  showObservedTime: false,
+const HAZARD_RANK: Record<AiAssessmentItem['hazard_level'], number> = {
+  CRITICAL: 3,
+  WARNING: 2,
+  NORMAL: 1,
+  UNKNOWN: 0,
 };
 
-// Actual snapshots & assessments from ZeroJ1nZero/RescueAI (server/static/snapshots/snapshot_m1_step*.jpg)
-const REPO_AI_ASSESSMENTS: AiAssessmentItem[] = [
-  {
-    assessment_id: 39,
-    mission_id: 1,
-    device_id: 'EDGE-CAM-01',
-    timestamp: 1763280009000,
-    observed_time: '16:34:09',
-    frame_id: 15,
-    hazard_level: 'CRITICAL',
-    poi_type: 'PERSON_RESCUE',
-    title: '[CRITICAL] 🚨 구조 대상자 발견',
-    situation_summary: '[person] 침실 모퉁이 부근 36.8℃ 생체 체온 핫스팟 및 바닥에 쓰러진 요구조자 발견',
-    action_recommendation: '구조 대상 후보 식별됨. 즉시 진입하여 인명 상태를 확인하고 구조를 실시하십시오.',
-    coord_x: 320,
-    coord_y: 270,
-    snapshot_url: '/static/snapshots/snapshot_m1_step4_person.jpg',
-    detected_objects: [
-      {
-        class: 'person',
-        screen_box: [240, 160, 400, 380],
-        description: '바닥에 쓰러진 사람 형태 (36.8℃)',
-      },
-    ],
-  },
-  {
-    assessment_id: 41,
-    mission_id: 1,
-    device_id: 'EDGE-CAM-01',
-    timestamp: 1763280015000,
-    observed_time: '16:34:15',
-    frame_id: 24,
-    hazard_level: 'CRITICAL',
-    poi_type: 'FIRE_HOTSPOT',
-    title: '[CRITICAL] 🔥 화재 위험',
-    situation_summary: '[fire] 주방 싱크대 상단부 고온 발화점(84.5℃) 포착! 플래시오버 발생 위험',
-    action_recommendation: '화점 및 화재 위험 구역 식별됨. 방수 실시 및 우회 진입로를 확보하십시오.',
-    coord_x: 320,
-    coord_y: 240,
-    snapshot_url: '/static/snapshots/snapshot_m1_step6_fire.jpg',
-    detected_objects: [
-      {
-        class: 'fire',
-        screen_box: [200, 120, 440, 360],
-        description: '고온 화점 및 화염 구역 (84.5℃)',
-      },
-    ],
-  },
-  {
-    assessment_id: 44,
-    mission_id: 1,
-    device_id: 'EDGE-CAM-01',
-    timestamp: 1763280021000,
-    observed_time: '16:34:21',
-    frame_id: 32,
-    hazard_level: 'WARNING',
-    poi_type: 'OBSTACLE_HAZARD',
-    title: '[WARNING] ⚠️ 통행 장애물',
-    situation_summary: '[obstacle] 복도 후퇴 경로 0.5m 전방 천장 석고보드 및 덕트 낙하 장애물',
-    action_recommendation: '이동 통행 장애물 식별됨. 화면 위치(screen_box)를 참고하여 우회 이동하십시오.',
-    coord_x: 320,
-    coord_y: 300,
-    snapshot_url: '/static/snapshots/snapshot_m1_step8_obstacle.jpg',
-    detected_objects: [
-      {
-        class: 'obstacle',
-        screen_box: [180, 200, 460, 400],
-        description: '통로 폐쇄 낙하 장애물 (0.5m)',
-      },
-    ],
-  },
-];
+const POI_SHORT_LABEL: Record<AiAssessmentItem['poi_type'], string> = {
+  FIRE_HOTSPOT: '화점 (오탐 주의)',
+  PERSON_RESCUE: '구조 대상',
+  OBSTACLE_HAZARD: '장애물',
+  SAFE_PATH: '안전 경로',
+};
 
-const INITIAL_NODES: SpatialNodeItem[] = [
-  {
-    id: 'R-01',
-    assessmentId: 39,
-    title: '[person] 바닥에 쓰러진 요구조자 발견 (36.8℃)',
-    type: 'RESCUE_TARGET',
-    riskLevel: '긴급',
-    hazardApiCode: 'CRITICAL',
-    mapX: 73,
-    mapY: 19,
-    frameCoordX: 320,
-    frameCoordY: 270,
-    observedTime: '16:34:09',
-    isLatest: true,
-    actionRecommendation: '구조 대상 후보 식별됨. 즉시 진입하여 인명 상태를 확인하고 구조를 실시하십시오.',
-    snapshotUrl: '/static/snapshots/snapshot_m1_step4_person.jpg',
-  },
-  {
-    id: 'H-01',
-    assessmentId: 41,
-    title: '[fire] 주방 상단부 고온 발화점 포착 (84.5℃)',
-    type: 'HIGH_TEMP_ZONE',
-    riskLevel: '긴급',
-    hazardApiCode: 'CRITICAL',
-    mapX: 35,
-    mapY: 31,
-    frameCoordX: 320,
-    frameCoordY: 240,
-    observedTime: '16:34:15',
-    isLatest: true,
-    actionRecommendation: '화점 및 화재 위험 구역 식별됨. 방수 실시 및 우회 진입로를 확보하십시오.',
-    snapshotUrl: '/static/snapshots/snapshot_m1_step6_fire.jpg',
-  },
-  {
-    id: 'O-01',
-    assessmentId: 44,
-    title: '[obstacle] 복도 천장 석고보드 낙하 장애물 (0.5m)',
-    type: 'OBSTACLE_WARN',
-    riskLevel: '주의',
-    hazardApiCode: 'WARNING',
-    mapX: 48,
-    mapY: 56,
-    frameCoordX: 320,
-    frameCoordY: 300,
-    observedTime: '16:34:21',
-    isLatest: true,
-    actionRecommendation: '이동 통행 장애물 식별됨. 화면 위치(screen_box)를 참고하여 우회 이동하십시오.',
-    snapshotUrl: '/static/snapshots/snapshot_m1_step8_obstacle.jpg',
-  },
-  {
-    id: 'C-01',
-    assessmentId: 0,
-    title: 'EDGE-CAM-01 · 진입 원점 (0,0)',
-    type: 'CAMERA_POS',
-    riskLevel: '정상',
-    hazardApiCode: 'NORMAL',
-    mapX: 23,
-    mapY: 81,
-    frameCoordX: 0,
-    frameCoordY: 0,
-    observedTime: '16:34:24',
-    isLatest: true,
-    actionRecommendation: '세션 좌표 원점 (wheel_odometry / session.h5)',
-  },
-];
+const POI_BADGE_CODE: Record<AiAssessmentItem['poi_type'], string> = {
+  FIRE_HOTSPOT: '화점',
+  PERSON_RESCUE: '구조',
+  OBSTACLE_HAZARD: '장애',
+  SAFE_PATH: '안전',
+};
 
-export interface TelemetryLogEntry {
-  id: string;
-  time: string;
-  direction: 'WS ("type")' | 'REST API' | 'AUTH / MDM';
-  summary: string;
-  payload: string;
-  badgeColor: string;
+const WARNING_KR: Record<string, string> = {
+  public_dataset_not_gemini2:
+    'Gemini 2 실제 데이터가 아닌 스페인 UPO 대학 공개 데이터셋(바퀴 주행거리 + 레이더 + RGB)입니다.',
+  wheel_odometry_drift_no_loop_closure:
+    '바퀴 주행거리 기반 경로로 누적 오차가 존재하며 루프 클로저 보정이 없습니다.',
+  radar_points_include_noise_and_multipath:
+    '레이더 점에는 연기 잡음 및 다중 반사가 섞여 있습니다. hit_count >= 3~5 필터를 권장합니다.',
+  unobserved_space_unknown: '관측되지 않은 빈 공간은 "알 수 없음"이며 안전 구역이 아닙니다.',
+  surface_points_do_not_establish_safe_routes:
+    '레이더 점이 없다고 해서 안전한 이동 통로를 보장하지 않습니다.',
+};
+
+function transformPackageContent(content: string, pkg: PackageName): string {
+  if (pkg === 'com.example.capston') return content;
+  return content.replace(/com\.example\.capston/g, pkg);
+}
+
+function transformPackagePath(path: string, pkg: PackageName): string {
+  if (pkg === 'com.example.capston') return path;
+  return path.replace(/com\.example\.capston/g, pkg);
+}
+
+function pickNiceScaleMeters(pxPerMeter: number): number {
+  const candidates = [0.5, 1, 2, 5, 10];
+  for (const m of candidates) {
+    const px = m * pxPerMeter;
+    if (px >= 42 && px <= 115) return m;
+  }
+  return pxPerMeter > 80 ? 0.5 : 5;
 }
 
 export default function App() {
-  const [activeScreen, setActiveScreen] = useState<ScreenTab>('map');
-  const [splashProgress, setSplashProgress] = useState<number>(45);
+  // Phone & panel navigation (starts on splash and auto-transitions straight to map)
+  const [phoneScreen, setPhoneScreen] = useState<PhoneScreen>('splash');
+  const [splashProgress, setSplashProgress] = useState<number>(0);
+  const [rightTab, setRightTab] = useState<RightTab>('code');
 
-  // Spatial Map & Session Map State
-  const [nodes, setNodes] = useState<SpatialNodeItem[]>(INITIAL_NODES);
-  const [selectedNodeId, setSelectedNodeId] = useState<string>('R-01');
-  const [mapZoom, setMapZoom] = useState<number>(1);
-  const [settings, setSettings] = useState<MapSettings>(DEFAULT_SETTINGS);
-  // false = 건물 도면 모드(/map-state), true = 세션 지도 모드(/session-maps session.h5 경로+레이더 점군)
-  const [sessionRadarMode, setSessionRadarMode] = useState<boolean>(false);
+  // Active Mission 2 data (defaults to offline FakeRepository Mission 2 package)
+  const [useOfflinePackage, setUseOfflinePackage] = useState<boolean>(true);
+  const [sessionMap, setSessionMap] = useState<SessionMapDetail>(MISSION2_SESSION_MAP);
+  const [assessments, setAssessments] = useState<AiAssessmentItem[]>(MISSION2_ASSESSMENTS);
 
-  // Camera Screen State (Section 9.9: /ai-assessments Session Analysis Frame Viewer)
-  const [assessments, setAssessments] = useState<AiAssessmentItem[]>(REPO_AI_ASSESSMENTS);
-  const [selectedAssessmentId, setSelectedAssessmentId] = useState<number>(39);
-  const [isRefreshingServer, setIsRefreshingServer] = useState<boolean>(false);
+  // Map controls (compact defaults matching original clean design)
+  const [minHits, setMinHits] = useState<number>(5);
+  const [showRadar, setShowRadar] = useState<boolean>(true);
+  const [showTrajectory, setShowTrajectory] = useState<boolean>(true);
+  const [showLayerPopover, setShowLayerPopover] = useState<boolean>(false);
+  const [poiFilters, setPoiFilters] = useState<PoiFilterState>({
+    FIRE_HOTSPOT: true,
+    PERSON_RESCUE: true,
+    OBSTACLE_HAZARD: true,
+    SAFE_PATH: true,
+  });
 
-  // Server Config State (Section 9.2)
-  const [serverUrl, setServerUrl] = useState<string>('http://10.0.2.2:8000');
-  const [terminalId, setTerminalId] = useState<'TAB-HQ-001' | 'TAB-RESCUE-002'>('TAB-HQ-001');
-  const [serviceNumber, setServiceNumber] = useState<string>('FIRE-CMD-101');
-  const [pinCode, setPinCode] = useState<string>('123456');
-  const [missionId, setMissionId] = useState<number>(1);
-  const [serverConnectedStatus, setServerConnectedStatus] = useState<string>('로컬 리포지토리 시드 동기화됨');
+  // Time playback (0 .. 168s)
+  const trajStartTs = sessionMap.trajectory[0]?.timestamp ?? 0;
+  const trajEndTs =
+    sessionMap.trajectory[sessionMap.trajectory.length - 1]?.timestamp ?? trajStartTs + 168000;
+  const totalDurationSec = Math.max(1, Math.round((trajEndTs - trajStartTs) / 1000));
+  const [playbackSec, setPlaybackSec] = useState<number>(totalDurationSec);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
 
-  // Right Workspace Panel Mode ('code' | 'backend' | 'reference')
-  const [rightTab, setRightTab] = useState<'code' | 'backend' | 'reference'>('code');
-  const [androidPackage, setAndroidPackage] = useState<string>('com.example.rescueai');
-  const [selectedFile, setSelectedFile] = useState<AndroidCodeFile>(ANDROID_PROJECT_FILES[0]);
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  // Pan & Zoom state for HTML5 Canvas
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startY: 0, origPanX: 0, origPanY: 0, moved: false });
 
-  const [telemetryLogs, setTelemetryLogs] = useState<TelemetryLogEntry[]>([
-    {
-      id: 'log-init-1',
-      time: '16:34:02',
-      direction: 'AUTH / MDM',
-      summary: 'POST /api/v1/auth/login (X-Terminal-Id: TAB-HQ-001) -> officer: 이지휘 소방경 (COMMANDER)',
-      payload: JSON.stringify(
-        {
-          access_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
-          token_type: 'bearer',
-          expires_in: 43200,
-          officer: {
-            user_id: 2,
-            service_number: 'FIRE-CMD-101',
-            full_name: '이지휘',
-            rank: '소방경',
-            department: '서울종로소방서 현장대응단',
-            role: 'COMMANDER',
-            security_clearance: 2,
-          },
-          terminal_id: 'TAB-HQ-001',
-        },
-        null,
-        2
-      ),
-      badgeColor: 'text-emerald-400',
-    },
-    {
-      id: 'log-init-2',
-      time: '16:34:09',
-      direction: 'WS ("type")',
-      summary: 'AI_MARKER_ALERT 수신 (assessment_id=39) -> PERSON_RESCUE (화면 위치 X:320, Y:270)',
-      payload: JSON.stringify(
-        {
-          type: 'AI_MARKER_ALERT',
-          mission_id: 1,
-          assessment_id: 39,
-          timestamp: 1763280009000,
-          frame_id: 15,
-          hazard_level: 'CRITICAL',
-          poi_type: 'PERSON_RESCUE',
-          title: '[CRITICAL] 🚨 구조 대상자 발견',
-          summary: '[person] 침실 모퉁이 부근 36.8℃ 생체 체온 핫스팟 및 바닥에 쓰러진 요구조자 발견',
-          action_recommendation: '구조 대상 후보 식별됨. 즉시 진입하여 인명 상태를 확인하고 구조를 실시하십시오.',
-          coord: { x: 320.0, y: 270.0, z: 0.0 },
-          detected_objects: [
-            {
-              class: 'person',
-              screen_box: [240, 160, 400, 380],
-              description: '바닥에 쓰러진 사람 형태 (36.8℃)',
-            },
-          ],
-          snapshot_url: '/static/snapshots/snapshot_m1_step4_person.jpg',
-        },
-        null,
-        2
-      ),
-      badgeColor: 'text-red-400',
-    },
-    {
-      id: 'log-init-3',
-      time: '16:34:22',
-      direction: 'WS ("type")',
-      summary: 'ASSESSMENTS_IMPORTED 수신 (source: fire_vision_import) -> /map-state & /ai-assessments 재조회',
-      payload: JSON.stringify(
-        {
-          type: 'ASSESSMENTS_IMPORTED',
-          mission_id: 1,
-          source: 'fire_vision_import',
-          count: 3,
-          alert_count: 3,
-          assessment_ids: [39, 41, 44],
-          latest_timestamp: 1763280021000,
-          message: '새 분석 결과 3건이 저장되었습니다. 전체 상태는 /map-state를 다시 조회하세요.',
-        },
-        null,
-        2
-      ),
-      badgeColor: 'text-sky-400',
-    },
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 332, h: 310 });
+
+  // Cluster selection & snapshot viewer selection
+  const clustersRef = useRef<MarkerCluster[]>([]);
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
+  const [clusterItemIdx, setClusterItemIdx] = useState<number>(0);
+  const [viewerAssessmentId, setViewerAssessmentId] = useState<number>(
+    MISSION2_ASSESSMENTS.find((a) => a.poi_type === 'PERSON_RESCUE')?.assessment_id ??
+      MISSION2_ASSESSMENTS[0].assessment_id
+  );
+  const [cameraPoiTab, setCameraPoiTab] = useState<'ALL' | AiAssessmentItem['poi_type']>('ALL');
+  const [cameraTabMode, setCameraTabMode] = useState<'live' | 'snapshot'>('live');
+  const [geminiStreamMode, setGeminiStreamMode] = useState<'RGB' | 'DEPTH' | 'AI_OVERLAY'>('AI_OVERLAY');
+  const [capturePoiPreset, setCapturePoiPreset] = useState<AiAssessmentItem['poi_type']>('PERSON_RESCUE');
+  const [shutterFlash, setShutterFlash] = useState<boolean>(false);
+  const [liveCaptureCount, setLiveCaptureCount] = useState<number>(0);
+  const [lastCaptureToast, setLastCaptureToast] = useState<string | null>(null);
+  const [webcamActive, setWebcamActive] = useState<boolean>(false);
+  const [webcamError, setWebcamError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const webcamStreamRef = useRef<MediaStream | null>(null);
+  const [showAttributionModal, setShowAttributionModal] = useState<boolean>(false);
+
+  // Code Explorer state
+  const [selectedPackage, setSelectedPackage] = useState<PackageName>('com.example.rescueai');
+  const [selectedFilePath, setSelectedFilePath] = useState<string>(
+    'app/kotlin+java/com.example.capston/SpatialMapCanvasView.java'
+  );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Live FastAPI Server connection state (Section 4)
+  const [serverBaseUrl, setServerBaseUrl] = useState<string>('http://192.168.0.10:8000');
+  const [terminalId, setTerminalId] = useState<string>('TAB-HQ-001');
+  const [missionId, setMissionId] = useState<number>(2);
+  const [sessionMapId, setSessionMapId] = useState<number>(1);
+  const [jwtToken, setJwtToken] = useState<string>('');
+  const [apiStatus, setApiStatus] = useState<string>('오프라인 패키지 (assets/api)');
+  const [apiBusy, setApiBusy] = useState<boolean>(false);
+  const [wsLogs, setWsLogs] = useState<string[]>([
+    '[FAKE-REPO] assets/api/mission2_session-map_1.json 로드 완료 (경로 3,320점, 레이더 9,824점)',
+    '[FAKE-REPO] assets/api/mission2_ai-assessments.json 로드 완료 (168건, 최대 Δt ≤ 958ms)',
+    '[CHECK] alignment.status = "unset" → 도면 미오버레이, 1m 격자 평면 모드',
   ]);
 
-  const splashTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    setPlaybackSec(totalDurationSec);
+    setIsPlaying(false);
+  }, [totalDurationSec]);
+
+  // Auto-transition from splash screen straight into the spatial map (~1.0s)
+  useEffect(() => {
+    if (phoneScreen !== 'splash') return;
+    setSplashProgress(0);
+    const durationMs = 1000;
+    const start = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - start;
+      const ratio = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - ratio, 2);
+      setSplashProgress(Math.round(eased * 100));
+      if (ratio < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+
+    const timer = window.setTimeout(() => {
+      setPhoneScreen('map');
+    }, durationMs);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(timer);
+    };
+  }, [phoneScreen]);
 
   useEffect(() => {
-    if (activeScreen === 'splash') {
-      setSplashProgress(15);
-      const interval = window.setInterval(() => {
-        setSplashProgress((prev) => {
-          if (prev >= 100) {
-            window.clearInterval(interval);
-            splashTimerRef.current = window.setTimeout(() => {
-              setActiveScreen('map');
-            }, 350);
-            return 100;
-          }
-          return prev + 17;
-        });
-      }, 240);
-      return () => {
-        window.clearInterval(interval);
-        if (splashTimerRef.current) window.clearTimeout(splashTimerRef.current);
-      };
+    if (!isPlaying) return;
+    const id = window.setInterval(() => {
+      setPlaybackSec((prev) => {
+        if (prev >= totalDurationSec) {
+          setIsPlaying(false);
+          return totalDurationSec;
+        }
+        return Math.min(totalDurationSec, +(prev + 1.5).toFixed(1));
+      });
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [isPlaying, totalDurationSec]);
+
+  useEffect(() => {
+    const el = canvasWrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(240, Math.floor(entry.contentRect.width));
+        const h = Math.max(220, Math.floor(entry.contentRect.height));
+        setCanvasSize({ w, h });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [phoneScreen]);
+
+  // Match all 168 assessments strictly via poseAt(ts, trajectory, 1000)
+  const placedAssessments: PlacedAssessment[] = useMemo(() => {
+    const out: PlacedAssessment[] = [];
+    for (const a of assessments) {
+      const m = poseAt(a.timestamp, sessionMap.trajectory, 1000);
+      if (m) {
+        out.push({ assessment: a, pose: m.pose, deltaMs: m.deltaMs });
+      }
     }
-  }, [activeScreen]);
+    return out;
+  }, [assessments, sessionMap.trajectory]);
 
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
-  const selectedAssessment =
-    assessments.find((a) => a.assessment_id === selectedAssessmentId) || assessments[0];
+  const radarStats = useMemo(() => {
+    let ge1 = 0;
+    let ge3 = 0;
+    let ge5 = 0;
+    let ge10 = 0;
+    let current = 0;
+    for (const pt of sessionMap.radar_points) {
+      if (pt.hit_count >= 1) ge1++;
+      if (pt.hit_count >= 3) ge3++;
+      if (pt.hit_count >= 5) ge5++;
+      if (pt.hit_count >= 10) ge10++;
+      if (pt.hit_count >= minHits) current++;
+    }
+    return { ge1, ge3, ge5, ge10, current };
+  }, [sessionMap.radar_points, minHits]);
 
-  const isNodeVisible = (node: SpatialNodeItem): boolean => {
-    if (node.type === 'RESCUE_TARGET' && !settings.showRescueTarget) return false;
-    if (node.type === 'HIGH_TEMP_ZONE' && !settings.showHighTempZone) return false;
-    if (node.type === 'OBSTACLE_WARN' && !settings.showObstacleWarn) return false;
-    if (node.type === 'CAMERA_POS' && !settings.showCameraPos) return false;
+  const cutoffTs = trajStartTs + Math.round(playbackSec * 1000);
 
-    if (settings.riskFilter !== '전체' && node.riskLevel !== settings.riskFilter) return false;
+  const visiblePlaced = useMemo(
+    () =>
+      placedAssessments.filter(
+        (p) => p.assessment.timestamp <= cutoffTs && poiFilters[p.assessment.poi_type]
+      ),
+    [placedAssessments, cutoffTs, poiFilters]
+  );
 
-    if (settings.objectTypeFilter === '구조 대상' && node.type !== 'RESCUE_TARGET') return false;
-    if (settings.objectTypeFilter === '고온 위험' && node.type !== 'HIGH_TEMP_ZONE') return false;
-    if (settings.objectTypeFilter === '장애물' && node.type !== 'OBSTACLE_WARN') return false;
+  const baseProj = useMemo(
+    () => computeProjection(sessionMap.bounds, canvasSize.w, canvasSize.h, 20),
+    [sessionMap.bounds, canvasSize.w, canvasSize.h]
+  );
 
-    if (settings.timeFilter === '최신' && !node.isLatest) return false;
-    return true;
+  const worldToCanvas = useCallback(
+    (x: number, y: number): [number, number] => {
+      const [bx, by] = baseProj.toScreen(x, y);
+      const cx = canvasSize.w / 2;
+      const cy = canvasSize.h / 2;
+      return [(bx - cx) * zoom + cx + pan.x, (by - cy) * zoom + cy + pan.y];
+    },
+    [baseProj, canvasSize.w, canvasSize.h, zoom, pan.x, pan.y]
+  );
+
+  // Screen-distance clustering (Section 3.4)
+  const clusters: MarkerCluster[] = useMemo(() => {
+    const radiusPx = 18;
+    const r2 = radiusPx * radiusPx;
+    const out: MarkerCluster[] = [];
+
+    for (const item of visiblePlaced) {
+      const [sx, sy] = worldToCanvas(item.pose.x, item.pose.y);
+      let target: MarkerCluster | null = null;
+      for (const c of out) {
+        const dx = c.screenX - sx;
+        const dy = c.screenY - sy;
+        if (dx * dx + dy * dy <= r2) {
+          target = c;
+          break;
+        }
+      }
+      if (!target) {
+        out.push({
+          id: `cl-${item.assessment.assessment_id}`,
+          screenX: sx,
+          screenY: sy,
+          worldX: item.pose.x,
+          worldY: item.pose.y,
+          dominantPoiType: item.assessment.poi_type,
+          dominantHazard: item.assessment.hazard_level,
+          items: [item],
+        });
+      } else {
+        target.items.push(item);
+        const n = target.items.length;
+        target.screenX = (target.screenX * (n - 1) + sx) / n;
+        target.screenY = (target.screenY * (n - 1) + sy) / n;
+        if (
+          HAZARD_RANK[item.assessment.hazard_level] > HAZARD_RANK[target.dominantHazard] ||
+          (item.assessment.poi_type === 'PERSON_RESCUE' &&
+            target.dominantPoiType !== 'PERSON_RESCUE')
+        ) {
+          target.dominantHazard = item.assessment.hazard_level;
+          target.dominantPoiType = item.assessment.poi_type;
+        }
+      }
+    }
+    return out;
+  }, [visiblePlaced, worldToCanvas]);
+
+  useEffect(() => {
+    clustersRef.current = clusters;
+  }, [clusters]);
+
+  const selectedCluster: MarkerCluster | null = useMemo(() => {
+    if (!clusters.length) return null;
+    if (selectedClusterId) {
+      const found = clusters.find((c) => c.id === selectedClusterId);
+      if (found) return found;
+    }
+    return (
+      clusters.find((c) => c.dominantPoiType === 'PERSON_RESCUE') ?? clusters[clusters.length - 1]
+    );
+  }, [clusters, selectedClusterId]);
+
+  const activeClusterItem: PlacedAssessment | null = useMemo(() => {
+    if (!selectedCluster || !selectedCluster.items.length) return null;
+    const safeIdx = Math.min(clusterItemIdx, selectedCluster.items.length - 1);
+    return selectedCluster.items[safeIdx];
+  }, [selectedCluster, clusterItemIdx]);
+
+  // Draw Mission 2 Spatial Map on HTML5 Canvas matching original obsidian palette (#0F1115 / #161920 / #589BF7)
+  useEffect(() => {
+    if (phoneScreen !== 'map') return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(canvasSize.w * dpr);
+    canvas.height = Math.round(canvasSize.h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const w = canvasSize.w;
+    const h = canvasSize.h;
+    const pxPerMeter = baseProj.scale * zoom;
+
+    // 1. Background (#0F1115) + 1m Grid (No floorplan overlay while alignment == unset)
+    ctx.fillStyle = '#0F1115';
+    ctx.fillRect(0, 0, w, h);
+
+    const minGridX = Math.floor(sessionMap.bounds.min[0]) - 6;
+    const maxGridX = Math.ceil(sessionMap.bounds.max[0]) + 6;
+    const minGridY = Math.floor(sessionMap.bounds.min[1]) - 6;
+    const maxGridY = Math.ceil(sessionMap.bounds.max[1]) + 6;
+
+    for (let gx = minGridX; gx <= maxGridX; gx++) {
+      const [, sy] = worldToCanvas(gx, 0);
+      if (sy < -2 || sy > h + 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(w, sy);
+      if (gx === 0) {
+        ctx.strokeStyle = 'rgba(88, 155, 247, 0.28)';
+        ctx.lineWidth = 1.2;
+      } else if (gx % 5 === 0) {
+        ctx.strokeStyle = 'rgba(148, 155, 166, 0.16)';
+        ctx.lineWidth = 1;
+      } else {
+        ctx.strokeStyle = 'rgba(148, 155, 166, 0.065)';
+        ctx.lineWidth = 0.75;
+      }
+      ctx.stroke();
+    }
+
+    for (let gy = minGridY; gy <= maxGridY; gy++) {
+      const [sx] = worldToCanvas(0, gy);
+      if (sx < -2 || sx > w + 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, h);
+      if (gy === 0) {
+        ctx.strokeStyle = 'rgba(88, 155, 247, 0.28)';
+        ctx.lineWidth = 1.2;
+      } else if (gy % 5 === 0) {
+        ctx.strokeStyle = 'rgba(148, 155, 166, 0.16)';
+        ctx.lineWidth = 1;
+      } else {
+        ctx.strokeStyle = 'rgba(148, 155, 166, 0.065)';
+        ctx.lineWidth = 0.75;
+      }
+      ctx.stroke();
+    }
+
+    // 2. Radar Points (filtered by hit_count >= minHits)
+    if (showRadar) {
+      const dotR = Math.max(1.15, Math.min(2.5, pxPerMeter * 0.07));
+      for (const pt of sessionMap.radar_points) {
+        if (pt.hit_count < minHits) continue;
+        const [sx, sy] = worldToCanvas(pt.x, pt.y);
+        if (sx < -4 || sx > w + 4 || sy < -4 || sy > h + 4) continue;
+        const strength = Math.min(1, Math.log2(pt.hit_count + 1) / 4.2);
+        const alpha = 0.24 + strength * 0.72;
+        if (pt.hit_count >= 10) {
+          ctx.fillStyle = `rgba(147, 197, 253, ${alpha.toFixed(2)})`;
+        } else if (pt.hit_count >= 5) {
+          ctx.fillStyle = `rgba(88, 155, 247, ${alpha.toFixed(2)})`;
+        } else {
+          ctx.fillStyle = `rgba(148, 155, 166, ${(alpha * 0.68).toFixed(2)})`;
+        }
+        ctx.fillRect(sx - dotR, sy - dotR, dotR * 2, dotR * 2);
+      }
+    }
+
+    // 3. Trajectory (break whenever submap_id changes) + Start + Heading Arrow
+    const traj = sessionMap.trajectory;
+    let lastVisiblePose = traj[0] ?? null;
+
+    if (showTrajectory && traj.length > 0) {
+      ctx.lineWidth = 2.1;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#589BF7';
+
+      let drawing = false;
+      let prevSubmap = traj[0].submap_id;
+
+      ctx.beginPath();
+      for (let i = 0; i < traj.length; i++) {
+        const pt = traj[i];
+        if (pt.timestamp > cutoffTs) break;
+        lastVisiblePose = pt;
+        const [sx, sy] = worldToCanvas(pt.x, pt.y);
+
+        if (!drawing || pt.submap_id !== prevSubmap) {
+          if (drawing) {
+            ctx.stroke();
+            ctx.beginPath();
+          }
+          ctx.moveTo(sx, sy);
+          drawing = true;
+        } else {
+          ctx.lineTo(sx, sy);
+        }
+        prevSubmap = pt.submap_id;
+      }
+      if (drawing) ctx.stroke();
+
+      // Start (0, 0)
+      const [startX, startY] = worldToCanvas(traj[0].x, traj[0].y);
+      ctx.beginPath();
+      ctx.arc(startX, startY, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#22C55E';
+      ctx.fill();
+      ctx.strokeStyle = '#0F1115';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.font = '600 9px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#86EFAC';
+      ctx.fillText('진입 (0,0)', startX + 7, startY + 3);
+
+      // End/Current pose with headingVector = (-sin(yaw), -cos(yaw))
+      if (lastVisiblePose) {
+        const [endX, endY] = worldToCanvas(lastVisiblePose.x, lastVisiblePose.y);
+        const [hx, hy] = baseProj.headingVector(lastVisiblePose.yaw_rad);
+        const arrowLen = 15;
+        const tipX = endX + hx * arrowLen;
+        const tipY = endY + hy * arrowLen;
+
+        ctx.beginPath();
+        ctx.arc(endX, endY, 7, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(endX, endY);
+        ctx.lineTo(tipX, tipY);
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 2.3;
+        ctx.stroke();
+
+        const angle = Math.atan2(hy, hx);
+        const headLen = 6;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(
+          tipX - headLen * Math.cos(angle - Math.PI / 6),
+          tipY - headLen * Math.sin(angle - Math.PI / 6)
+        );
+        ctx.lineTo(
+          tipX - headLen * Math.cos(angle + Math.PI / 6),
+          tipY - headLen * Math.sin(angle + Math.PI / 6)
+        );
+        ctx.closePath();
+        ctx.fillStyle = '#FACC15';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(endX, endY, 3.8, 0, Math.PI * 2);
+        ctx.fillStyle = '#FEF08A';
+        ctx.fill();
+      }
+    }
+
+    // 4. Clustered AI Markers (3.4 semantic colors: Red / Orange / Purple / Green)
+    for (const c of clusters) {
+      const isSelected = selectedCluster?.id === c.id;
+      const color = getPoiColor(c.dominantPoiType);
+      const baseR =
+        c.dominantHazard === 'CRITICAL' ? 7.2 : c.dominantHazard === 'WARNING' ? 6.0 : 4.8;
+      const r = c.items.length > 1 ? Math.min(12, baseR + 2.5) : baseR;
+
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(c.screenX, c.screenY, r + 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = '#F3F5F8';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(c.screenX, c.screenY, r, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      ctx.strokeStyle = c.dominantHazard === 'CRITICAL' ? '#F3F5F8' : '#0F1115';
+      ctx.lineWidth = c.dominantHazard === 'CRITICAL' ? 2 : 1.3;
+      ctx.stroke();
+
+      if (c.items.length > 1) {
+        ctx.font = '700 9px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(c.items.length), c.screenX, c.screenY + 0.5);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+      }
+    }
+
+    // Scale Bar (bottom-left)
+    const scaleMeters = pickNiceScaleMeters(pxPerMeter);
+    const scalePx = scaleMeters * pxPerMeter;
+    const sbX = 12;
+    const sbY = h - 13;
+
+    ctx.fillStyle = 'rgba(22, 25, 32, 0.86)';
+    ctx.fillRect(sbX - 5, sbY - 19, Math.max(66, scalePx + 14), 24);
+    ctx.strokeStyle = '#262B36';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sbX - 5, sbY - 19, Math.max(66, scalePx + 14), 24);
+
+    ctx.beginPath();
+    ctx.moveTo(sbX, sbY - 4);
+    ctx.lineTo(sbX, sbY);
+    ctx.lineTo(sbX + scalePx, sbY);
+    ctx.lineTo(sbX + scalePx, sbY - 4);
+    ctx.strokeStyle = '#F3F5F8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.font = '600 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#F3F5F8';
+    ctx.fillText(`${scaleMeters} m (1m 격자)`, sbX + 2, sbY - 7);
+
+    // Axis Compass (top-left)
+    ctx.fillStyle = 'rgba(22, 25, 32, 0.86)';
+    ctx.fillRect(10, 10, 88, 32);
+    ctx.strokeStyle = '#262B36';
+    ctx.strokeRect(10, 10, 88, 32);
+    ctx.font = '600 9px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#589BF7';
+    ctx.fillText('↑ +X 전진 (m)', 15, 23);
+    ctx.fillStyle = '#949BA6';
+    ctx.fillText('← +Y 좌측 (m)', 15, 35);
+  }, [
+    phoneScreen,
+    canvasSize,
+    baseProj,
+    zoom,
+    pan,
+    sessionMap,
+    minHits,
+    showRadar,
+    showTrajectory,
+    cutoffTs,
+    clusters,
+    selectedCluster,
+    worldToCanvas,
+  ]);
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: pan.x,
+      origPanY: pan.y,
+      moved: false,
+    };
   };
 
-  // Simulate import_fire_vision_session.py pushing AI_MARKER_ALERT & ASSESSMENTS_IMPORTED over WebSocket
-  const triggerFireVisionImportPush = (assessment: AiAssessmentItem) => {
-    const nowStr = new Date().toTimeString().slice(0, 8);
-    const wsAlertPayload = {
-      type: 'AI_MARKER_ALERT',
-      mission_id: missionId,
-      assessment_id: assessment.assessment_id,
-      timestamp: assessment.timestamp,
-      frame_id: assessment.frame_id,
-      hazard_level: assessment.hazard_level,
-      poi_type: assessment.poi_type,
-      title: assessment.title,
-      summary: assessment.situation_summary,
-      action_recommendation: assessment.action_recommendation,
-      coord: { x: assessment.coord_x, y: assessment.coord_y, z: 0.0 },
-      detected_objects: assessment.detected_objects,
-      snapshot_url: assessment.snapshot_url,
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      dragRef.current.moved = true;
+    }
+    setPan({ x: dragRef.current.origPanX + dx, y: dragRef.current.origPanY + dy });
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const wasTap = dragRef.current.active && !dragRef.current.moved;
+    dragRef.current.active = false;
+    if (!wasTap || !canvasRef.current) return;
+
+    const rect = canvasRef.current.getBoundingClientRect();
+    const tx = e.clientX - rect.left;
+    const ty = e.clientY - rect.top;
+
+    let best: MarkerCluster | null = null;
+    let bestDist = 24;
+    for (const c of clustersRef.current) {
+      const d = Math.hypot(c.screenX - tx, c.screenY - ty);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    if (best) {
+      setSelectedClusterId(best.id);
+      setClusterItemIdx(0);
+    }
+  };
+
+  const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    setZoom((z) => Math.max(0.65, Math.min(5, +(z * factor).toFixed(2))));
+  };
+
+  const openSnapshotViewer = (assessmentId: number) => {
+    setViewerAssessmentId(assessmentId);
+    setCameraTabMode('snapshot');
+    setPhoneScreen('camera');
+  };
+
+  // Stop webcam cleanly when leaving live camera mode or unmounting
+  const stopWebcam = useCallback(() => {
+    if (webcamStreamRef.current) {
+      webcamStreamRef.current.getTracks().forEach((t) => t.stop());
+      webcamStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setWebcamActive(false);
+  }, []);
+
+  const toggleWebcam = async () => {
+    if (webcamActive) {
+      stopWebcam();
+      return;
+    }
+    setWebcamError(null);
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('이 브라우저 환경에서는 기기 카메라 API를 사용할 수 없습니다.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 800 } },
+        audio: false,
+      });
+      webcamStreamRef.current = stream;
+      setWebcamActive(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '카메라 권한이 거부되었습니다.';
+      setWebcamError(msg);
+      setWebcamActive(false);
+    }
+  };
+
+  useEffect(() => {
+    if (phoneScreen !== 'camera' || cameraTabMode !== 'live') {
+      stopWebcam();
+    }
+  }, [phoneScreen, cameraTabMode, stopWebcam]);
+
+  useEffect(() => () => stopWebcam(), [stopWebcam]);
+
+  // Instant Gemini 2 Shutter Capture -> creates a new AI Assessment & plots it on the map!
+  const handleInstantCapture = () => {
+    setShutterFlash(true);
+    setTimeout(() => setShutterFlash(false), 180);
+
+    // Grab current webcam frame if active, otherwise use matching reference snapshot
+    let capturedImageUrl =
+      capturePoiPreset === 'PERSON_RESCUE'
+        ? '/static/snapshots/snapshot_m1_step4_person.jpg'
+        : capturePoiPreset === 'FIRE_HOTSPOT'
+        ? '/static/snapshots/snapshot_m1_step6_fire.jpg'
+        : '/static/snapshots/snapshot_m1_step8_obstacle.jpg';
+
+    if (webcamActive && videoRef.current && videoRef.current.videoWidth > 0) {
+      const off = document.createElement('canvas');
+      off.width = 1280;
+      off.height = 1024;
+      const octx = off.getContext('2d');
+      if (octx) {
+        octx.drawImage(videoRef.current, 0, 0, off.width, off.height);
+        capturedImageUrl = off.toDataURL('image/jpeg', 0.85);
+      }
+    }
+
+    // Match timestamp to the current playback pose on the trajectory so poseAt() lands right on the map
+    const traj = sessionMap.trajectory;
+    let currentPose = traj[traj.length - 1];
+    for (let i = traj.length - 1; i >= 0; i--) {
+      if (traj[i].timestamp <= cutoffTs) {
+        currentPose = traj[i];
+        break;
+      }
+    }
+    const nextNum = liveCaptureCount + 1;
+    const newId = 9000 + nextNum;
+    const captureTs = currentPose ? currentPose.timestamp : Date.now();
+
+    const presetMeta: Record<
+      AiAssessmentItem['poi_type'],
+      {
+        hazard: AiAssessmentItem['hazard_level'];
+        objClass: AiAssessmentItem['detected_objects'][0]['class'];
+        summary: string;
+        action: string;
+        desc: string;
+        box: [number, number, number, number];
+      }
+    > = {
+      PERSON_RESCUE: {
+        hazard: 'CRITICAL',
+        objClass: 'person',
+        summary: `[Gemini 2 즉시 촬영 #${nextNum}] 전방 2.4m 지점 요구조자 실루엣 감지 (RGB-D)`,
+        action: '구조대원 즉시 접근 및 호흡 상태 확인, 들것 이송 경로 확보',
+        desc: '요구조자 추정 (Depth 2.4m)',
+        box: [420, 290, 790, 820],
+      },
+      FIRE_HOTSPOT: {
+        hazard: 'CRITICAL',
+        objClass: 'fire',
+        summary: `[Gemini 2 즉시 촬영 #${nextNum}] 전방 고온 화염/연기 집중 구역 촬영`,
+        action: '주수 진압 준비 및 열화상/mmWave 재확인 후 진입',
+        desc: '고온 화점 (Depth 3.1m)',
+        box: [340, 240, 860, 760],
+      },
+      OBSTACLE_HAZARD: {
+        hazard: 'WARNING',
+        objClass: 'obstacle',
+        summary: `[Gemini 2 즉시 촬영 #${nextNum}] 전방 낙하물·장애물 차단 감지 (RGB-D)`,
+        action: '좌측 우회 통로로 진입 방향 변경 권고',
+        desc: '통로 장애물 (Depth 1.9m)',
+        box: [280, 410, 930, 880],
+      },
+      SAFE_PATH: {
+        hazard: 'NORMAL',
+        objClass: 'door',
+        summary: `[Gemini 2 즉시 촬영 #${nextNum}] 전방 시야 확보 및 개방 통로 확인`,
+        action: '현재 진입 경로 유지 가능 (후방 대원 합류 유도)',
+        desc: '개방 출입구 (Depth 3.6m)',
+        box: [460, 210, 810, 860],
+      },
     };
 
-    setTelemetryLogs((prev) => [
-      {
-        id: 'log-ws-' + Date.now(),
-        time: nowStr,
-        direction: 'WS ("type")',
-        summary: `AI_MARKER_ALERT (assessment_id=${assessment.assessment_id}, frame_id=${assessment.frame_id}) -> ${assessment.poi_type}`,
-        payload: JSON.stringify(wsAlertPayload, null, 2),
-        badgeColor:
-          assessment.poi_type === 'PERSON_RESCUE'
-            ? 'text-red-400'
-            : assessment.poi_type === 'FIRE_HOTSPOT'
-            ? 'text-orange-400'
-            : 'text-amber-400',
-      },
-      ...prev,
-    ]);
+    const meta = presetMeta[capturePoiPreset];
+    const newAssessment: AiAssessmentItem = {
+      assessment_id: newId,
+      mission_id: sessionMap.mission_id,
+      device_id: 'GEMINI2-EDGE-01',
+      timestamp: captureTs,
+      frame_id: 900 + nextNum,
+      hazard_level: meta.hazard,
+      poi_type: capturePoiPreset,
+      situation_summary: meta.summary,
+      human_detected: capturePoiPreset === 'PERSON_RESCUE',
+      human_status: capturePoiPreset === 'PERSON_RESCUE' ? '움직임 미약 · 확인 필요' : null,
+      action_recommendation: meta.action,
+      coord_x: Math.round((meta.box[0] + meta.box[2]) / 2),
+      coord_y: Math.round((meta.box[1] + meta.box[3]) / 2),
+      coord_z: 0,
+      snapshot_url: capturedImageUrl,
+      detected_objects: [
+        {
+          class: meta.objClass,
+          screen_box: meta.box,
+          description: meta.desc,
+        },
+      ],
+      created_at: new Date().toISOString(),
+      image_width: 1280,
+      image_height: 1024,
+    };
 
-    setSelectedAssessmentId(assessment.assessment_id);
-    const matchingNode = nodes.find((n) => n.assessmentId === assessment.assessment_id);
-    if (matchingNode) {
-      setSelectedNodeId(matchingNode.id);
+    setAssessments((prev) => [newAssessment, ...prev]);
+    setLiveCaptureCount(nextNum);
+    setViewerAssessmentId(newId);
+    setLastCaptureToast(`촬영 #${nextNum} 완료 — Gemma 분석 및 공간지도 마커 등록됨`);
+    setWsLogs((prev) => [
+      `[GEMINI2-CAPTURE] #${newId} (${capturePoiPreset}, ${geminiStreamMode}) 촬영 → 촬영 위치 (${currentPose?.x.toFixed(2) ?? '0.00'}m, ${currentPose?.y.toFixed(2) ?? '0.00'}m)`,
+      ...prev.slice(0, 29),
+    ]);
+    setTimeout(() => setLastCaptureToast(null), 2600);
+  };
+
+  const viewerAssessment = useMemo(
+    () => assessments.find((a) => a.assessment_id === viewerAssessmentId) ?? assessments[0],
+    [assessments, viewerAssessmentId]
+  );
+
+  const viewerMatchedPose = useMemo(() => {
+    if (!viewerAssessment) return null;
+    return poseAt(viewerAssessment.timestamp, sessionMap.trajectory, 1000);
+  }, [viewerAssessment, sessionMap.trajectory]);
+
+  const filteredCameraList = useMemo(() => {
+    if (cameraPoiTab === 'ALL') return assessments;
+    return assessments.filter((a) => a.poi_type === cameraPoiTab);
+  }, [assessments, cameraPoiTab]);
+
+  const activeCodeFile: AndroidCodeFile = useMemo(
+    () =>
+      ANDROID_PROJECT_FILES.find((f) => f.path === selectedFilePath) ?? ANDROID_PROJECT_FILES[0],
+    [selectedFilePath]
+  );
+
+  const groupedCodeFiles = useMemo(() => {
+    const map = new Map<AndroidCodeFile['category'], AndroidCodeFile[]>();
+    for (const f of ANDROID_PROJECT_FILES) {
+      const list = map.get(f.category) ?? [];
+      list.push(f);
+      map.set(f.category, list);
+    }
+    return Array.from(map.entries());
+  }, []);
+
+  const copyText = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      // ignore
     }
   };
 
-  // Refresh /ai-assessments & /map-state (Section 9.9 Camera tab button & Settings login test)
-  const handleRefreshFromServer = async () => {
-    setIsRefreshingServer(true);
-    const nowStr = new Date().toTimeString().slice(0, 8);
+  const handleConnectLiveServer = async () => {
+    setApiBusy(true);
+    const cleanBase = serverBaseUrl.replace(/\/+$/, '');
+    const pushLog = (line: string) => setWsLogs((prev) => [line, ...prev].slice(0, 30));
 
-    // Try real HTTP fetch if user runs FastAPI server locally on browser-accessible URL
-    const cleanUrl = serverUrl.replace(/\/$/, '').replace('10.0.2.2', '127.0.0.1');
     try {
-      const loginRes = await fetch(`${cleanUrl}/api/v1/auth/login`, {
+      setApiStatus('POST /api/v1/auth/login 요청 중...');
+      const loginRes = await fetch(`${cleanBase}/api/v1/auth/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Terminal-Id': terminalId,
         },
-        body: JSON.stringify({ service_number: serviceNumber, pin: pinCode }),
+        body: JSON.stringify({
+          service_number: 'FIRE-CMD-101',
+          pin: '123456',
+        }),
       });
+      if (!loginRes.ok) throw new Error(`Login HTTP ${loginRes.status}`);
+      const loginJson = await loginRes.json();
+      const token = loginJson.access_token || loginJson.token || '';
+      setJwtToken(token);
+      pushLog(`[AUTH] 200 OK — FIRE-CMD-101 JWT 발급 (X-Terminal-Id: ${terminalId})`);
 
-      if (loginRes.ok) {
-        const loginData = await loginRes.json();
-        const token = loginData.access_token;
-        setServerConnectedStatus(`실제 FastAPI 서버 연결됨 (${cleanUrl})`);
+      const authHeaders: Record<string, string> = {
+        Authorization: `Bearer ${token}`,
+        'X-Terminal-Id': terminalId,
+      };
 
-        const assessRes = await fetch(
-          `${cleanUrl}/api/v1/missions/${missionId}/ai-assessments?limit=50`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
-        if (assessRes.ok) {
-          const liveList = await assessRes.json();
-          if (Array.isArray(liveList) && liveList.length > 0) {
-            const mapped: AiAssessmentItem[] = liveList.map((item: Record<string, unknown>) => ({
-              assessment_id: Number(item.assessment_id || 1),
-              mission_id: Number(item.mission_id || missionId),
-              device_id: String(item.device_id || 'EDGE-CAM-01'),
-              timestamp: Number(item.timestamp || Date.now()),
-              observed_time: new Date(Number(item.timestamp || Date.now()))
-                .toTimeString()
-                .slice(0, 8),
-              frame_id: Number(item.frame_id || 1),
-              hazard_level: (item.hazard_level as AiAssessmentItem['hazard_level']) || 'WARNING',
-              poi_type: (item.poi_type as AiAssessmentItem['poi_type']) || 'OBSTACLE_HAZARD',
-              title: `[${item.hazard_level}] ${item.poi_type}`,
-              situation_summary: String(item.situation_summary || ''),
-              action_recommendation: String(item.action_recommendation || ''),
-              coord_x: Number(item.coord_x || 320),
-              coord_y: Number(item.coord_y || 240),
-              snapshot_url: item.snapshot_url
-                ? `${cleanUrl}${item.snapshot_url}`
-                : '/static/snapshots/snapshot_m1_step4_person.jpg',
-              detected_objects: Array.isArray(item.detected_objects)
-                ? (item.detected_objects as DetectedObjectItem[])
-                : [],
-            }));
-            setAssessments(mapped);
-            setSelectedAssessmentId(mapped[0].assessment_id);
+      // Auto-discover latest session_map_id (e.g., imported from embedded fire_vision session.h5)
+      let resolvedMapId = sessionMapId;
+      try {
+        const listRes = await fetch(`${cleanBase}/api/v1/missions/${missionId}/session-maps`, {
+          headers: authHeaders,
+        });
+        if (listRes.ok) {
+          const listPayload = await listRes.json();
+          const items = Array.isArray(listPayload)
+            ? listPayload
+            : listPayload.items ?? listPayload.session_maps ?? [];
+          if (items.length > 0) {
+            const latest = items[items.length - 1];
+            const idCandidate = Number(latest?.session_map_id ?? latest?.id);
+            if (Number.isFinite(idCandidate) && idCandidate > 0) {
+              resolvedMapId = idCandidate;
+              setSessionMapId(resolvedMapId);
+            }
           }
         }
-      } else {
-        setServerConnectedStatus('로컬 리포지토리 시드 동기화됨 (서버 오프라인)');
+      } catch {
+        // Fallback to user-entered sessionMapId
       }
-    } catch {
-      setServerConnectedStatus('로컬 리포지토리 시드 동기화됨 (snapshot_m1_step4/6/8)');
-    }
 
-    setTelemetryLogs((prev) => [
-      {
-        id: 'log-refresh-' + Date.now(),
-        time: nowStr,
-        direction: 'REST API',
-        summary: `GET /api/v1/missions/${missionId}/ai-assessments?limit=50 & /map-state 동기화 완료 (${assessments.length}건)`,
-        payload: JSON.stringify(assessments, null, 2),
-        badgeColor: 'text-blue-400',
-      },
-      ...prev,
+      setApiStatus(`GET /api/v1/missions/${missionId}/session-maps/${resolvedMapId} 로드 중...`);
+      const [mapRes, aiRes] = await Promise.all([
+        fetch(
+          `${cleanBase}/api/v1/missions/${missionId}/session-maps/${resolvedMapId}?max_points=20000&min_hits=1`,
+          { headers: authHeaders }
+        ),
+        fetch(`${cleanBase}/api/v1/missions/${missionId}/ai-assessments?limit=500`, {
+          headers: authHeaders,
+        }),
+      ]);
+
+      if (!mapRes.ok || !aiRes.ok) {
+        throw new Error(`API HTTP map=${mapRes.status}, ai=${aiRes.status}`);
+      }
+
+      const liveMap: SessionMapDetail = await mapRes.json();
+      const liveAiPayload = await aiRes.json();
+      const liveAiList: AiAssessmentItem[] = Array.isArray(liveAiPayload)
+        ? liveAiPayload
+        : liveAiPayload.items ?? [];
+
+      setSessionMap(liveMap);
+      setAssessments(liveAiList);
+      setUseOfflinePackage(false);
+      setApiStatus(`실서버 연동 (경로 ${liveMap.trajectory.length}점 · AI ${liveAiList.length}건)`);
+      pushLog(
+        `[LIVE] session-maps/${resolvedMapId} & ai-assessments 로드 완료 (alignment=${liveMap.alignment?.status ?? 'unset'})`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setApiStatus(`연결 실패 (${msg}) — 오프라인 유지`);
+      pushLog(`[WARN] 실서버 호출 실패 (${msg}). 로컬 FakeRepository로 계속 동작합니다.`);
+    } finally {
+      setApiBusy(false);
+    }
+  };
+
+  const handleResetToOfflineMission2 = () => {
+    setSessionMap(MISSION2_SESSION_MAP);
+    setAssessments(MISSION2_ASSESSMENTS);
+    setUseOfflinePackage(true);
+    setMinHits(5);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setApiStatus('오프라인 패키지 (assets/api)');
+    setWsLogs((prev) => [
+      '[FAKE-REPO] 미션 2 오프라인 패키지 복원 (경로 3,320점, 레이더 9,824점, AI 168건)',
+      ...prev.slice(0, 29),
     ]);
-
-    setIsRefreshingServer(false);
   };
 
-  const applyPackageName = (text: string) => {
-    const cleanPkg = androidPackage.trim() || 'com.example.rescueai';
-    return text.replace(/com\.example\.capston/g, cleanPkg);
+  const handleResetAllFilters = () => {
+    setShowRadar(true);
+    setShowTrajectory(true);
+    setPoiFilters({
+      FIRE_HOTSPOT: true,
+      PERSON_RESCUE: true,
+      OBSTACLE_HAZARD: true,
+      SAFE_PATH: true,
+    });
+    setMinHits(5);
   };
 
-  const handleCopyCode = (file: AndroidCodeFile) => {
-    navigator.clipboard.writeText(applyPackageName(file.content));
-    setCopiedPath(file.path);
-    window.setTimeout(() => setCopiedPath(null), 1800);
-  };
-
-  // Bounding Box color helper per Section 9.9.4: person = Red, fire/smoke = Orange, other = Yellow
-  const getBoxStyle = (cls: string) => {
-    const lower = cls.toLowerCase();
-    if (lower === 'person') {
-      return {
-        border: '#EF4444',
-        bg: 'rgba(239, 68, 68, 0.20)',
-        badgeBg: '#EF4444',
-      };
+  const resolveSnapshotUrl = (url: string) => {
+    if (!useOfflinePackage && serverBaseUrl && url.startsWith('/')) {
+      return `${serverBaseUrl.replace(/\/+$/, '')}${url}`;
     }
-    if (lower === 'fire' || lower === 'smoke') {
-      return {
-        border: '#F97316',
-        bg: 'rgba(249, 115, 22, 0.20)',
-        badgeBg: '#F97316',
-      };
-    }
-    return {
-      border: '#EAB308',
-      bg: 'rgba(234, 179, 8, 0.20)',
-      badgeBg: '#EAB308',
-    };
+    return url;
   };
+
+  const poiCounts = useMemo(() => {
+    const counts = { FIRE_HOTSPOT: 0, PERSON_RESCUE: 0, OBSTACLE_HAZARD: 0, SAFE_PATH: 0 };
+    for (const a of assessments) counts[a.poi_type]++;
+    return counts;
+  }, [assessments]);
+
+  const maxMatchedDeltaMs = useMemo(
+    () => placedAssessments.reduce((acc, p) => Math.max(acc, p.deltaMs), 0),
+    [placedAssessments]
+  );
 
   return (
-    <div className="min-h-screen bg-[#0B0D11] text-[#F1F5F9] flex flex-col">
-      {/* ===================================================================
-          TOP BAR CONTRACT
-          =================================================================== */}
-      <header className="flex items-center justify-between gap-8 px-6 py-3.5 border-b border-[#1E232D] bg-[#0F1218]/90 backdrop-blur-md sticky top-0 z-40">
-        <a
-          href="#top"
-          onClick={(e) => {
-            e.preventDefault();
-            setActiveScreen('map');
-          }}
-          className="text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
-        >
-          연암소방대 AI 소방 공간지도 · GitHub 연동
-        </a>
+    <div className="min-h-screen bg-[#0D0F14] text-[#F3F5F8] flex flex-col">
+      {/* Top Workspace Header — Preserving Original Obsidian & Flame Identity */}
+      <header className="border-b border-[#262B36] bg-[#13161C]/95 backdrop-blur sticky top-0 z-30">
+        <div className="max-w-[1580px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#161920] border border-[#262B36] flex items-center justify-center">
+              <Flame className="w-5 h-5 text-[#F97316]" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-sm sm:text-base font-bold tracking-tight text-[#F3F5F8]">
+                  AI 소방 공간지도 (RescueAI Android)
+                </h1>
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-[#1A2639] text-[#589BF7] border border-[#4A90E2]/35">
+                  Mission 2 · API v4.1
+                </span>
+              </div>
+              <p className="text-xs text-[#949BA6]">
+                기존 다크 테마 UI 유지 · UPO 세션 지도(+X 전진 위 / +Y 좌측) · 레이더 hit_count · AI 마커 168건
+              </p>
+            </div>
+          </div>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#949BA6]">
-          <button
-            onClick={() => setActiveScreen('splash')}
-            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeScreen === 'splash' ? 'text-white underline underline-offset-8 decoration-[#589BF7]' : ''
-            }`}
-          >
-            스플래시 화면
-          </button>
-          <button
-            onClick={() => setActiveScreen('map')}
-            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeScreen === 'map' ? 'text-white underline underline-offset-8 decoration-[#589BF7]' : ''
-            }`}
-          >
-            공간지도 (/map-state · /session-maps)
-          </button>
-          <button
-            onClick={() => setActiveScreen('camera')}
-            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeScreen === 'camera' ? 'text-white underline underline-offset-8 decoration-[#589BF7]' : ''
-            }`}
-          >
-            세션 분석 뷰어 (/ai-assessments)
-          </button>
-          <button
-            onClick={() => setActiveScreen('settings')}
-            className={`hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeScreen === 'settings' ? 'text-white underline underline-offset-8 decoration-[#589BF7]' : ''
-            }`}
-          >
-            서버 · 지도 설정
-          </button>
-        </nav>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          <a
-            href="/rescueai-android-branch.zip"
-            download="rescueai-android-branch.zip"
-            className="px-3.5 py-2 text-xs font-semibold text-white bg-[#1D283A] border border-[#4A90E2]/60 rounded-lg hover:bg-[#26354D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            📦 android 브랜치용 ZIP 다운로드
-          </a>
-          <button
-            onClick={() => {
-              setRightTab('code');
-              handleCopyCode(selectedFile);
-            }}
-            className="px-4 py-2 text-xs font-semibold text-[#090D16] bg-[#589BF7] rounded-lg hover:bg-[#6FA8F9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {copiedPath ? 'Java 코드 복사됨' : 'Java 소스 복사'}
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <a
+              href="/docs/embedded_python_integration_guide.md"
+              download="embedded_python_integration_guide.md"
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-[#161920] hover:bg-[#1C2029] text-[#F3F5F8] border border-[#262B36] transition"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#589BF7]" />
+              임베디드·Python 가이드
+            </a>
+            <a
+              href="/rescueai-android-branch.zip?v=2"
+              download="rescueai-android-branch.zip"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#589BF7] hover:bg-[#4A90E2] text-[#0F1115] transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Android ZIP 다운로드
+            </a>
+          </div>
         </div>
       </header>
 
-      {/* ===================================================================
-          MAIN WORKSPACE: Left Android Device Simulator + Right Studio Explorer
-          =================================================================== */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* -----------------------------------------------------------------
-            LEFT COLUMN (5 Cols): Interactive Android App Simulator
-            ----------------------------------------------------------------- */}
-        <section className="lg:col-span-5 flex flex-col items-center">
-          {/* Quick Screen Switcher above Phone Frame */}
-          <div className="w-full max-w-[396px] mb-3 flex items-center justify-between bg-[#14171F] p-1 rounded-xl border border-[#232834]">
+      {/* Main Split Layout */}
+      <main className="flex-1 max-w-[1580px] w-full mx-auto px-4 py-4 grid grid-cols-1 xl:grid-cols-[400px_1fr] gap-5 items-start">
+        {/* ================================================================
+            LEFT COLUMN: Original RescueAI Android Phone Frame & UI Design
+           ================================================================ */}
+        <section className="flex flex-col items-center gap-3">
+          {/* Quick Screen Switcher matching original card surface */}
+          <div className="w-full max-w-[388px] grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#161920] border border-[#262B36]">
             {(
               [
-                { id: 'splash', label: '1. 스플래시' },
-                { id: 'map', label: '2. 지도 (관제)' },
-                { id: 'camera', label: '3. 카메라 (분석)' },
-                { id: 'settings', label: '4. 설정' },
-              ] as { id: ScreenTab; label: string }[]
-            ).map((tab) => (
+                ['splash', '스플래시'],
+                ['map', '공간지도'],
+                ['camera', '카메라'],
+                ['settings', '설정'],
+              ] as const
+            ).map(([key, label]) => (
               <button
-                key={tab.id}
-                onClick={() => setActiveScreen(tab.id)}
-                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeScreen === tab.id
-                    ? 'bg-[#589BF7] text-[#090D16]'
-                    : 'text-[#949BA6] hover:text-white'
+                key={key}
+                onClick={() => setPhoneScreen(key)}
+                className={`text-xs font-semibold py-1.5 rounded-lg transition cursor-pointer ${
+                  phoneScreen === key
+                    ? 'bg-[#1A2639] text-[#589BF7]'
+                    : 'text-[#949BA6] hover:text-[#F3F5F8]'
                 }`}
               >
-                {tab.label}
+                {label}
               </button>
             ))}
           </div>
 
-          {/* ANDROID DEVICE FRAME */}
-          <div className="w-full max-w-[396px] h-[790px] bg-[#0F1115] rounded-[36px] border-[6px] border-[#222733] shadow-2xl overflow-hidden flex flex-col relative select-none">
-            {/* ===============================================================
-                SCREEN 1: SPLASH SCREEN
-                =============================================================== */}
-            {activeScreen === 'splash' && (
-              <div
-                onClick={() => setActiveScreen('map')}
-                className="flex-1 bg-[#121316] flex flex-col items-center justify-center px-8 cursor-pointer"
-              >
-                <div className="w-[88px] h-[88px] rounded-[24px] bg-[#1E2128] flex items-center justify-center shadow-inner mb-6">
-                  <svg viewBox="0 0 48 48" className="w-12 h-12">
-                    <path
-                      d="M25.5 6C25.5 6 36 15.2 36 26.5C36 33.95 30.18 40 23 40C15.82 40 10 33.95 10 26.5C10 21.3 13.1 16.5 16.2 13.5C16.2 13.5 15.5 18.2 18.8 20.2C17.2 14.2 21.5 8.8 25.5 6Z"
-                      fill="#F97316"
-                    />
-                    <path
-                      d="M23.5 22C23.5 22 28.5 26.2 28.5 31.2C28.5 34.9 25.8 38 22.5 38C19.2 38 16.5 34.9 16.5 31.2C16.5 28.1 19.5 24.8 23.5 22Z"
-                      fill="#FB923C"
-                    />
-                  </svg>
-                </div>
+          {/* Android Device Frame */}
+          <div className="w-full max-w-[388px] rounded-[34px] bg-[#0F1115] border-[5px] border-[#262B36] shadow-2xl overflow-hidden flex flex-col">
+            {/* Phone Status Bar */}
+            <div className="px-5 py-2 bg-[#0F1115] flex items-center justify-between text-[11px] font-mono text-[#949BA6]">
+              <span>11:24</span>
+              <span className="text-[#636B78] text-[10px]">
+                {useOfflinePackage ? 'OFFLINE · assets' : `LIVE · M${missionId}`}
+              </span>
+              <span>{terminalId}</span>
+            </div>
 
-                <h1 className="text-[22px] font-bold text-[#F3F5F8] tracking-tight">
-                  AI 소방 공간지도
-                </h1>
-                <p className="text-[13px] text-[#7D8592] mt-1.5">
-                  AI Fire Safety Spatial Mapping
-                </p>
+            {/* Phone Screen Content Area */}
+            <div className="min-h-[650px] max-h-[700px] flex flex-col bg-[#0F1115] relative overflow-hidden">
+              {/* ---------------- SCREEN 1: ORIGINAL SPLASH SCREEN (AUTO-TRANSITION) ---------------- */}
+              {phoneScreen === 'splash' && (
+                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#0F1115]">
+                  <div className="w-[84px] h-[84px] rounded-[14px] bg-[#161920] border border-[#262B36] flex items-center justify-center">
+                    <Flame className="w-11 h-11 text-[#F97316]" />
+                  </div>
 
-                <div className="mt-24 w-[210px] flex flex-col items-center">
-                  <span className="text-[12px] text-[#7D8592] mb-3">
-                    공간 데이터 불러오는 중...
-                  </span>
-                  <div className="w-full h-[3px] bg-[#252830] rounded-full overflow-hidden">
+                  <h2 className="mt-6 text-[22px] font-bold tracking-tight text-[#F3F5F8]">
+                    AI 소방 공간지도
+                  </h2>
+                  <p className="mt-1.5 text-[13px] text-[#949BA6]">
+                    Mission 2 · Session Spatial Mapping
+                  </p>
+
+                  <p className="mt-16 text-xs text-[#949BA6]">
+                    세션 경로 및 레이더 점군 불러오는 중...
+                  </p>
+                  <div className="mt-3 w-[200px] h-1 rounded-full bg-[#1C2029] overflow-hidden">
                     <div
-                      className="h-full bg-[#F97316] transition-all duration-200"
+                      className="h-full bg-[#F97316] rounded-full transition-[width] duration-75"
                       style={{ width: `${splashProgress}%` }}
                     />
                   </div>
-                </div>
-              </div>
-            )}
 
-            {/* ===============================================================
-                SCREEN 2: SPATIAL MAP SCREEN (/map-state & /session-maps)
-                =============================================================== */}
-            {activeScreen === 'map' && (
-              <div className="flex-1 flex flex-col bg-[#111317] overflow-hidden">
-                {/* Top App Header */}
-                <div className="px-4 pt-3.5 pb-2.5 border-b border-[#1E222B]">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-md bg-[#1D2028] flex items-center justify-center">
-                        <Flame className="w-3.5 h-3.5 text-[#F97316] fill-[#F97316]" />
-                      </div>
-                      <span className="text-[16px] font-bold text-[#F3F5F8] tracking-tight">
+                  <p className="mt-12 text-[10px] text-[#636B78]">
+                    출처: {sessionMap.source.name} ({sessionMap.source.license} · 비상업)
+                  </p>
+                </div>
+              )}
+
+              {/* ---------------- SCREEN 2: ORIGINAL MAP SCREEN + MISSION 2 ENGINE ---------------- */}
+              {phoneScreen === 'map' && (
+                <div className="flex-1 flex flex-col p-3 gap-2 overflow-hidden bg-[#0F1115]">
+                  {/* Original Header matching fragment_map.xml */}
+                  <div className="flex items-center justify-between gap-2 pb-0.5">
+                    <div className="min-w-0">
+                      <h2 className="text-[16px] font-bold text-[#F3F5F8] leading-tight">
                         AI 소방 공간지도
+                      </h2>
+                      <p className="text-[11px] text-[#949BA6] truncate mt-0.5">
+                        미션 #{sessionMap.mission_id} UPO 연기 레이더 시험 · alignment:{' '}
+                        {sessionMap.alignment.status}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11px] font-bold text-[#22C55E]">
+                        ● {useOfflinePackage ? 'OFFLINE' : 'LIVE'}
+                      </span>
+                      <button
+                        onClick={() => setShowAttributionModal(true)}
+                        title="출처 및 데이터 한계"
+                        className="w-6 h-6 rounded-lg bg-[#161920] border border-[#262B36] flex items-center justify-center text-[#949BA6] hover:text-[#F3F5F8] cursor-pointer"
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Compact Radar hit_count Filter Card (matching bg_card_surface) */}
+                  <div className="rounded-[12px] bg-[#161920] border border-[#262B36] px-3 py-2 space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-[#589BF7]">
+                        레이더 hit_count ≥ {minHits}
+                      </span>
+                      <span className="font-mono text-[10.5px] text-[#949BA6]">
+                        표시 {radarStats.current.toLocaleString()} / {radarStats.ge1.toLocaleString()}점
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 text-[#949BA6]">
-                      <span className="text-[12px] font-mono tabular-nums">16:34</span>
-                      <Wifi className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between mt-1.5">
-                    <span className="text-[11px] text-[#8A93A2]">
-                      {sessionRadarMode
-                        ? '세션 지도 #1 (session.h5 경로 · 레이더 점군)'
-                        : `작전 #${missionId} 테스트 작전 1호 · EDGE-CAM-01`}
-                    </span>
-                    <span className="text-[11px] font-semibold text-[#22C55E] font-mono">
-                      ● LIVE
-                    </span>
-                  </div>
-
-                  {/* Mode Switcher: 5.2 /map-state vs 5.4 /session-maps */}
-                  <div className="mt-2 grid grid-cols-2 gap-1 bg-[#171A22] p-1 rounded-xl border border-[#252A36]">
-                    <button
-                      onClick={() => setSessionRadarMode(false)}
-                      className={`py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                        !sessionRadarMode
-                          ? 'bg-[#589BF7] text-[#090D16]'
-                          : 'text-[#8A93A2] hover:text-white'
-                      }`}
-                    >
-                      건물 도면 (/map-state)
-                    </button>
-                    <button
-                      onClick={() => setSessionRadarMode(true)}
-                      className={`py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                        sessionRadarMode
-                          ? 'bg-[#38BDF8] text-[#090D16]'
-                          : 'text-[#8A93A2] hover:text-white'
-                      }`}
-                    >
-                      세션 지도 (/session-maps)
-                    </button>
-                  </div>
-                </div>
-
-                {/* Central 2D Map Container */}
-                <div className="flex-1 mx-3 my-2.5 bg-[#16181E] rounded-2xl border border-[#232731] relative overflow-hidden flex items-center justify-center">
-                  {sessionRadarMode && (
-                    <div className="absolute top-2.5 left-2.5 z-10 bg-[#10131A]/90 backdrop-blur-md border border-[#2A3242] rounded-xl px-2.5 py-1.5">
-                      <div className="text-[10px] font-mono text-[#38BDF8] font-bold">
-                        session.h5 v1.1.0 · 30.2m 경로 · 레이더 9,824격자
-                      </div>
-                      <div className="text-[9px] text-[#949BA6]">
-                        원점: 진입 지점(0,0) · alignment: unset
-                      </div>
-                    </div>
-                  )}
-
-                  <svg
-                    viewBox="0 0 340 440"
-                    className="w-full h-full transition-transform duration-150"
-                    style={{ transform: `scale(${mapZoom})` }}
-                  >
-                    {!sessionRadarMode ? (
-                      <>
-                        {/* [모드 A: 5.2 /map-state 건물 2D 도면] */}
-                        <rect
-                          x="24"
-                          y="24"
-                          width="264"
-                          height="392"
-                          fill="none"
-                          stroke="#6E7685"
-                          strokeWidth="2.5"
-                        />
-                        <rect
-                          x="29"
-                          y="29"
-                          width="254"
-                          height="382"
-                          fill="none"
-                          stroke="#393F4C"
-                          strokeWidth="1.2"
-                        />
-
-                        <line x1="102" y1="29" x2="102" y2="165" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="192" y1="29" x2="192" y2="165" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="29" y1="165" x2="62" y2="165" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="82" y1="165" x2="192" y2="165" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="215" y1="165" x2="255" y2="165" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="122" y1="165" x2="122" y2="275" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="122" y1="275" x2="235" y2="275" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="235" y1="185" x2="235" y2="275" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="29" y1="245" x2="88" y2="245" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="122" y1="305" x2="122" y2="411" stroke="#393F4C" strokeWidth="1.5" />
-                        <line x1="122" y1="305" x2="215" y2="305" stroke="#393F4C" strokeWidth="1.5" />
-
-                        <text x="38" y="88" fill="#8A93A2" fontSize="10" fontWeight="500">
-                          준비실
-                        </text>
-                        <text x="136" y="72" fill="#8A93A2" fontSize="10" fontWeight="500">
-                          훈련실 01
-                        </text>
-                        <text x="220" y="54" fill="#8A93A2" fontSize="10" fontWeight="500">
-                          훈련실 02
-                        </text>
-                        <text x="128" y="212" fill="#8A93A2" fontSize="10" fontWeight="500">
-                          중앙 복도
-                        </text>
-                        <text x="138" y="352" fill="#8A93A2" fontSize="10" fontWeight="500">
-                          장비실
-                        </text>
-                      </>
-                    ) : (
-                      <>
-                        {/* [모드 B: 5.4 /session-maps 이동 경로(wheel_odometry) + 레이더 점군(hit_count)] */}
-                        <rect
-                          x="20"
-                          y="20"
-                          width="280"
-                          height="400"
-                          fill="#0D1117"
-                          stroke="#222834"
-                          strokeWidth="1.5"
-                        />
-                        {/* 1m / 5m Metric Grid matching server/app/preview/session_map.html */}
-                        {[60, 100, 140, 180, 220, 260].map((gx) => (
-                          <line
-                            key={`gx-${gx}`}
-                            x1={gx}
-                            y1="20"
-                            x2={gx}
-                            y2="420"
-                            stroke={gx === 140 ? '#263142' : '#18202C'}
-                            strokeWidth="1"
-                          />
-                        ))}
-                        {[70, 120, 170, 220, 270, 320, 370].map((gy) => (
-                          <line
-                            key={`gy-${gy}`}
-                            x1="20"
-                            y1={gy}
-                            x2="300"
-                            y2={gy}
-                            stroke={gy === 270 ? '#263142' : '#18202C'}
-                            strokeWidth="1"
-                          />
-                        ))}
-
-                        {/* Radar Voxel Point Cloud (0.1m voxel grid, intensity by hit_count) */}
-                        <g>
-                          {[
-                            [72, 340, 0.9],
-                            [72, 325, 0.85],
-                            [72, 310, 0.95],
-                            [72, 295, 0.7],
-                            [115, 345, 0.8],
-                            [115, 325, 0.9],
-                            [112, 165, 0.95],
-                            [126, 165, 0.9],
-                            [142, 165, 0.85],
-                            [158, 165, 0.95],
-                            [174, 165, 0.75],
-                            [190, 165, 0.9],
-                            [125, 275, 0.85],
-                            [145, 275, 0.95],
-                            [165, 275, 0.9],
-                            [185, 275, 0.8],
-                            [205, 275, 0.95],
-                            [225, 275, 0.85],
-                            [235, 255, 0.9],
-                            [235, 235, 0.85],
-                            [235, 215, 0.75],
-                            [235, 195, 0.95],
-                            [192, 145, 0.85],
-                            [192, 125, 0.9],
-                            [192, 105, 0.95],
-                            [265, 140, 0.8],
-                            [265, 118, 0.9],
-                            [265, 96, 0.95],
-                          ].map(([rx, ry, hit], idx) => (
-                            <rect
-                              key={idx}
-                              x={rx - 2.5}
-                              y={ry - 2.5}
-                              width="5"
-                              height="5"
-                              fill={`rgba(56, 189, 248, ${hit})`}
-                            />
-                          ))}
-                        </g>
-
-                        {/* Scale Bar & Source Attribution (5.4장 필수 표시) */}
-                        <rect x="30" y="382" width="40" height="3" fill="#CBD5E1" />
-                        <text x="30" y="377" fill="#CBD5E1" fontSize="8.5" fontFamily="monospace">
-                          5 m
-                        </text>
-                        <text x="30" y="408" fill="#949BA6" fontSize="8" fontFamily="monospace">
-                          출처: UPO Into the smoke (CC BY-NC-SA 3.0 · 비상업)
-                        </text>
-                      </>
-                    )}
-
-                    {/* Trajectory Path (submap_id=0) */}
-                    {settings.showSafeRoute && settings.showMovementRoute && (
-                      <g>
-                        <polyline
-                          points="82,366 105,260 165,248 220,248 245,92"
-                          fill="none"
-                          stroke={sessionRadarMode ? '#F97316' : '#22C55E'}
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </g>
-                    )}
-
-                    {/* High Temp Zone H-01 (snapshot_m1_step6_fire.jpg) */}
-                    {isNodeVisible(nodes[1]) && (
-                      <g
-                        onClick={() => {
-                          setSelectedNodeId('H-01');
-                          setSelectedAssessmentId(41);
-                        }}
-                        className="cursor-pointer"
-                      >
-                        <circle
-                          cx="115"
-                          cy="134"
-                          r="24"
-                          fill="rgba(249, 115, 22, 0.16)"
-                          stroke="rgba(249, 115, 22, 0.45)"
-                          strokeWidth="1.2"
-                        />
-                        <circle
-                          cx="115"
-                          cy="134"
-                          r="12"
-                          fill="#F97316"
-                          stroke={selectedNodeId === 'H-01' ? '#FFFFFF' : '#F97316'}
-                          strokeWidth="2"
-                        />
-                        <text x="115" y="138" textAnchor="middle" fontSize="10" fill="#FFFFFF">
-                          🔥
-                        </text>
-                        {settings.showObjectId && (
-                          <text x="133" y="138" fill="#FDBA74" fontSize="10" fontWeight="700">
-                            H-01 (#41)
-                          </text>
-                        )}
-                      </g>
-                    )}
-
-                    {/* Obstacle O-01 (snapshot_m1_step8_obstacle.jpg) */}
-                    {isNodeVisible(nodes[2]) && (
-                      <g
-                        onClick={() => {
-                          setSelectedNodeId('O-01');
-                          setSelectedAssessmentId(44);
-                        }}
-                        className="cursor-pointer"
-                      >
-                        <rect
-                          x="136"
-                          y="224"
-                          width="56"
-                          height="20"
-                          rx="5"
-                          fill="#231F17"
-                          stroke={selectedNodeId === 'O-01' ? '#FFFFFF' : '#FACC15'}
-                          strokeWidth="1.5"
-                        />
-                        <text x="164" y="237" textAnchor="middle" fill="#FACC15" fontSize="9" fontWeight="700">
-                          ⚠ O-01 (#44)
-                        </text>
-                      </g>
-                    )}
-
-                    {/* Rescue Target R-01 (snapshot_m1_step4_person.jpg) */}
-                    {isNodeVisible(nodes[0]) && (
-                      <g
-                        onClick={() => {
-                          setSelectedNodeId('R-01');
-                          setSelectedAssessmentId(39);
-                        }}
-                        className="cursor-pointer"
-                      >
-                        <circle
-                          cx="245"
-                          cy="88"
-                          r="24"
-                          fill="rgba(239, 68, 68, 0.18)"
-                          stroke="rgba(239, 68, 68, 0.5)"
-                          strokeWidth="1.2"
-                        />
-                        <circle
-                          cx="245"
-                          cy="88"
-                          r="14"
-                          fill="#EF4444"
-                          stroke={selectedNodeId === 'R-01' ? '#FFFFFF' : '#EF4444'}
-                          strokeWidth="2.5"
-                        />
-                        <circle cx="245" cy="84" r="2.3" fill="#FFFFFF" />
-                        <path
-                          d="M240 88 L250 88 M245 86.5 L245 92 M242 95 L245 91.5 L248 95"
-                          stroke="#FFFFFF"
-                          strokeWidth="1.5"
-                          strokeLinecap="round"
-                        />
-                        {settings.showObjectId && (
-                          <text x="263" y="92" fill="#FFFFFF" fontSize="10" fontWeight="700">
-                            R-01 (#39)
-                          </text>
-                        )}
-                      </g>
-                    )}
-
-                    {/* Entry Origin C-01 (0,0) */}
-                    {isNodeVisible(nodes[3]) && (
-                      <g
-                        onClick={() => setSelectedNodeId('C-01')}
-                        className="cursor-pointer"
-                      >
-                        <circle
-                          cx="82"
-                          cy="366"
-                          r="18"
-                          fill="rgba(59, 130, 246, 0.18)"
-                          stroke="rgba(59, 130, 246, 0.45)"
-                          strokeWidth="1.2"
-                        />
-                        <circle
-                          cx="82"
-                          cy="366"
-                          r="10"
-                          fill="#3B82F6"
-                          stroke="#FFFFFF"
-                          strokeWidth="2"
-                        />
-                        {settings.showObjectId && (
-                          <text x="98" y="370" fill="#60A5FA" fontSize="9.5" fontWeight="700">
-                            진입 (0,0)
-                          </text>
-                        )}
-                      </g>
-                    )}
-                  </svg>
-
-                  {/* Right Floating Map Controls */}
-                  <div className="absolute top-3 right-3 flex flex-col gap-1.5">
-                    <button
-                      onClick={() => setMapZoom((z) => Math.min(z + 0.15, 1.6))}
-                      title="확대"
-                      className="w-9 h-9 rounded-lg bg-[#1F232C]/95 border border-[#2E3440] flex items-center justify-center text-[#E2E8F0] hover:bg-[#2A2F3B] cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => setMapZoom((z) => Math.max(z - 0.15, 0.8))}
-                      title="축소"
-                      className="w-9 h-9 rounded-lg bg-[#1F232C]/95 border border-[#2E3440] flex items-center justify-center text-[#E2E8F0] hover:bg-[#2A2F3B] cursor-pointer"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => {
-                        setMapZoom(1);
-                        handleRefreshFromServer();
-                      }}
-                      title="서버 상태 새로고침"
-                      className="w-9 h-9 rounded-lg bg-[#1F232C]/95 border border-[#2E3440] flex items-center justify-center text-[#E2E8F0] hover:bg-[#2A2F3B] cursor-pointer"
-                    >
-                      <Crosshair className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => setSessionRadarMode((m) => !m)}
-                      title="세션 지도(레이더 점군) 전환"
-                      className="w-9 h-9 rounded-lg bg-[#1F232C]/95 border border-[#2E3440] flex items-center justify-center text-[#E2E8F0] hover:bg-[#2A2F3B] cursor-pointer"
-                    >
-                      <Layers className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Bottom Selected Object Detail Card (Section 9.8: 2D 프레임 기준 픽셀 좌표 표시) */}
-                <div className="mx-3 mb-2.5 p-3.5 rounded-2xl bg-[#181B22] border border-[#252A35] flex items-center gap-3">
-                  <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                      selectedNode.type === 'RESCUE_TARGET'
-                        ? 'bg-[#EF4444]'
-                        : selectedNode.type === 'HIGH_TEMP_ZONE'
-                        ? 'bg-[#F97316]'
-                        : selectedNode.type === 'OBSTACLE_WARN'
-                        ? 'bg-[#CA8A04]'
-                        : 'bg-[#3B82F6]'
-                    }`}
-                  >
-                    <span className="text-white text-xs font-bold">{selectedNode.id}</span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-bold text-[#F3F5F8] truncate">
-                      {selectedNode.id} · {selectedNode.title}
-                    </div>
-                    <div className="text-[11px] text-[#589BF7] font-mono tabular-nums mt-0.5">
-                      화면 위치 X:{selectedNode.frameCoordX}, Y:{selectedNode.frameCoordY} (2D 프레임 기준)
-                    </div>
-                    <div className="text-[11px] text-[#949BA6] truncate mt-0.5">
-                      위험도 {selectedNode.hazardApiCode} · 관측 {selectedNode.observedTime}
-                    </div>
-                  </div>
-                  {selectedNode.snapshotUrl && (
-                    <button
-                      onClick={() => {
-                        setSelectedAssessmentId(selectedNode.assessmentId);
-                        setActiveScreen('camera');
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#1E2B42] text-[#589BF7] border border-[#4A90E2]/50 text-[10px] font-bold shrink-0 cursor-pointer hover:bg-[#253654]"
-                    >
-                      프레임 보기
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* ===============================================================
-                SCREEN 3: SESSION ANALYSIS FRAME VIEWER (규격 9.9장 반영)
-                =============================================================== */}
-            {activeScreen === 'camera' && (
-              <div className="flex-1 flex flex-col bg-[#111317] overflow-y-auto px-4 pt-3.5 pb-3">
-                {/* Header */}
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h2 className="text-[18px] font-bold text-[#F3F5F8]">세션 분석 프레임 뷰어</h2>
-                    <p className="text-[11px] text-[#8A93A2] mt-0.5">
-                      SSD 가져오기(import_fire_vision_session.py) · Gemma 3 4B
-                    </p>
-                  </div>
-                  <span className="text-[10px] font-bold text-[#589BF7] bg-[#182234] border border-[#4A90E2]/50 px-2.5 py-1 rounded-full shrink-0">
-                    ● 세션 분석 결과
-                  </span>
-                </div>
-
-                {/* Actual GitHub Repo Snapshot + Scaled screen_box Bounding Box Overlay */}
-                <div className="mt-3 relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-[#0E1117] border border-[#272C38]">
-                  <img
-                    src={selectedAssessment.snapshot_url}
-                    alt={selectedAssessment.situation_summary}
-                    className="w-full h-full object-fill"
-                  />
-
-                  {/* Overlaid screen_box Bounding Boxes (640x480 pixel coordinates converted to %) */}
-                  {selectedAssessment.detected_objects.map((obj, idx) => {
-                    const [x1, y1, x2, y2] = obj.screen_box;
-                    const leftPct = (x1 / 640) * 100;
-                    const topPct = (y1 / 480) * 100;
-                    const widthPct = ((x2 - x1) / 640) * 100;
-                    const heightPct = ((y2 - y1) / 480) * 100;
-                    const style = getBoxStyle(obj.class);
-
-                    return (
-                      <div
-                        key={idx}
-                        style={{
-                          left: `${leftPct}%`,
-                          top: `${topPct}%`,
-                          width: `${widthPct}%`,
-                          height: `${heightPct}%`,
-                          borderColor: style.border,
-                          backgroundColor: style.bg,
-                        }}
-                        className="absolute border-2 rounded-sm pointer-events-none"
-                      >
-                        <span
-                          style={{ backgroundColor: style.badgeBg }}
-                          className="absolute -top-5 left-0 px-1.5 py-0.5 text-[9px] font-mono font-bold text-white rounded whitespace-nowrap shadow"
-                        >
-                          [{obj.class.toUpperCase()}] screen_box: [{x1},{y1},{x2},{y2}]
-                        </span>
-                      </div>
-                    );
-                  })}
-
-                  {/* Top-Left Frame Metadata Badge */}
-                  <div className="absolute top-2.5 left-2.5 bg-[#0F1115]/90 backdrop-blur-md px-2.5 py-1 rounded-lg border border-white/10 text-[10px] font-mono text-[#E2E8F0]">
-                    Assessment #{selectedAssessment.assessment_id} | Frame #{selectedAssessment.frame_id} | 관측 {selectedAssessment.observed_time}
-                  </div>
-                </div>
-
-                {/* Selected Assessment Tactical Briefing Card */}
-                <div className="mt-3 p-3 rounded-2xl bg-[#172133] border border-[#4A90E2]/60 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[12px] font-bold text-white">
-                      {selectedAssessment.title}
-                    </span>
-                    <span className="text-[10px] font-mono text-[#589BF7]">
-                      화면 위치 X:{selectedAssessment.coord_x}, Y:{selectedAssessment.coord_y} (2D 프레임 기준)
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#E2E8F0] leading-snug">
-                    {selectedAssessment.situation_summary}
-                  </p>
-                  <p className="text-[11px] text-[#949BA6] leading-snug">
-                    권고: {selectedAssessment.action_recommendation}
-                  </p>
-                </div>
-
-                {/* /ai-assessments History Timeline (Latest First) */}
-                <div className="mt-3 flex items-center justify-between">
-                  <span className="text-[12px] font-bold text-[#F3F5F8]">
-                    Gemma 3 4B 분석 이력 (/ai-assessments)
-                  </span>
-                  <span className="text-[10px] font-mono text-[#589BF7]">
-                    최신순 {assessments.length}건
-                  </span>
-                </div>
-
-                <div className="mt-2 space-y-1.5">
-                  {assessments.map((item) => {
-                    const isSelected = item.assessment_id === selectedAssessment.assessment_id;
-                    return (
-                      <button
-                        key={item.assessment_id}
-                        onClick={() => setSelectedAssessmentId(item.assessment_id)}
-                        className={`w-full p-2.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#1B2538] border-[#589BF7]'
-                            : 'bg-[#171A21] border-[#242936] hover:border-[#384152]'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
-                                item.poi_type === 'PERSON_RESCUE'
-                                  ? 'bg-red-500/20 text-red-400'
-                                  : item.poi_type === 'FIRE_HOTSPOT'
-                                  ? 'bg-orange-500/20 text-orange-400'
-                                  : 'bg-amber-500/20 text-amber-300'
-                              }`}
-                            >
-                              {item.poi_type}
-                            </span>
-                            <span className="text-[11px] font-bold text-[#F3F5F8] truncate">
-                              Frame #{item.frame_id} ({item.observed_time})
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-[#949BA6] truncate mt-0.5">
-                            {item.situation_summary}
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-mono text-[#589BF7] whitespace-nowrap">
-                          X:{item.coord_x}, Y:{item.coord_y}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Section 9.9: Refresh button instead of deprecated /telemetry/batch */}
-                <button
-                  onClick={handleRefreshFromServer}
-                  disabled={isRefreshingServer}
-                  className="mt-3 w-full py-2.5 rounded-xl bg-[#589BF7] hover:bg-[#6FA8F9] text-[#090D16] font-bold text-[13px] transition-colors cursor-pointer shrink-0 flex items-center justify-center gap-1.5"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingServer ? 'animate-spin' : ''}`} />
-                  {isRefreshingServer
-                    ? '서버 /ai-assessments 조회 중...'
-                    : '새로고침 (/ai-assessments & /map-state 재조회)'}
-                </button>
-              </div>
-            )}
-
-            {/* ===============================================================
-                SCREEN 4: SETTINGS SCREEN (규격 9.2장 서버/단말 설정 + 지도 레이어)
-                =============================================================== */}
-            {activeScreen === 'settings' && (
-              <div className="flex-1 flex flex-col bg-[#111317] overflow-y-auto px-4 pt-3.5 pb-4">
-                <div className="flex items-center gap-3 pb-3 border-b border-[#1E222B]">
-                  <button
-                    onClick={() => setActiveScreen('map')}
-                    className="p-1 text-[#E2E8F0] hover:text-white cursor-pointer"
-                  >
-                    <ArrowLeft className="w-5 h-5" />
-                  </button>
-                  <h2 className="text-[17px] font-bold text-[#F3F5F8]">설정</h2>
-                </div>
-
-                {/* Section 0: 9.2장 서버 주소 / 단말 ID / 작전 ID 설정 */}
-                <div className="mt-3">
-                  <h3 className="text-[12px] font-bold text-[#CBD5E1] mb-2">
-                    서버 및 MDM 단말 연동 설정 (규격 9.2)
-                  </h3>
-                  <div className="bg-[#171A21] rounded-2xl border border-[#232834] p-3 space-y-2">
-                    <div>
-                      <label className="text-[10px] text-[#8A93A2] block mb-1">
-                        FastAPI 서버 주소 (에뮬레이터: 10.0.2.2:8000 / 로컬: 127.0.0.1:8000)
-                      </label>
+                    <div className="flex items-center gap-1.5">
                       <input
-                        type="text"
-                        value={serverUrl}
-                        onChange={(e) => setServerUrl(e.target.value)}
-                        className="w-full bg-[#101319] border border-[#2B3242] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#F3F5F8]"
+                        type="range"
+                        min={1}
+                        max={15}
+                        value={minHits}
+                        onChange={(e) => setMinHits(Number(e.target.value))}
+                        className="flex-1 accent-[#589BF7] h-1.5 cursor-pointer"
                       />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] text-[#8A93A2] block mb-1">
-                          단말 ID (X-Terminal-Id)
-                        </label>
-                        <select
-                          value={terminalId}
-                          onChange={(e) => setTerminalId(e.target.value as typeof terminalId)}
-                          className="w-full bg-[#101319] border border-[#2B3242] rounded-lg px-2 py-1.5 text-xs font-mono text-[#589BF7]"
-                        >
-                          <option value="TAB-HQ-001">TAB-HQ-001</option>
-                          <option value="TAB-RESCUE-002">TAB-RESCUE-002</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-[10px] text-[#8A93A2] block mb-1">
-                          작전 ID (mission_id)
-                        </label>
-                        <input
-                          type="number"
-                          value={missionId}
-                          onChange={(e) => setMissionId(Number(e.target.value) || 1)}
-                          className="w-full bg-[#101319] border border-[#2B3242] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#F3F5F8]"
-                        />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] text-[#8A93A2] block mb-1">
-                          공무원 사번
-                        </label>
-                        <input
-                          type="text"
-                          value={serviceNumber}
-                          onChange={(e) => setServiceNumber(e.target.value)}
-                          className="w-full bg-[#101319] border border-[#2B3242] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#F3F5F8]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] text-[#8A93A2] block mb-1">
-                          보안 PIN (6자리)
-                        </label>
-                        <input
-                          type="password"
-                          value={pinCode}
-                          onChange={(e) => setPinCode(e.target.value)}
-                          className="w-full bg-[#101319] border border-[#2B3242] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#F3F5F8]"
-                        />
-                      </div>
-                    </div>
-                    <button
-                      onClick={handleRefreshFromServer}
-                      className="w-full py-2 rounded-xl bg-[#589BF7] text-[#090D16] text-xs font-bold cursor-pointer hover:bg-[#6FA8F9]"
-                    >
-                      서버 저장 및 3단계 보안 로그인 (/auth/login) 검증
-                    </button>
-                    <div className="text-[10px] font-mono text-emerald-400">
-                      상태: {serverConnectedStatus}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 1: 지도 표시 설정 (6 Layer Toggles) */}
-                <div className="mt-3.5">
-                  <h3 className="text-[12px] font-bold text-[#CBD5E1] mb-2">지도 표시 설정</h3>
-                  <div className="bg-[#171A21] rounded-2xl border border-[#232834] divide-y divide-[#222632]">
-                    {[
-                      {
-                        key: 'showRescueTarget' as const,
-                        label: '구조 대상 (PERSON_RESCUE)',
-                        icon: <span className="text-[#EF4444] text-xs font-bold">●</span>,
-                      },
-                      {
-                        key: 'showHighTempZone' as const,
-                        label: '고온 구역 (FIRE_HOTSPOT)',
-                        icon: <Flame className="w-3.5 h-3.5 text-[#F97316]" />,
-                      },
-                      {
-                        key: 'showObstacleWarn' as const,
-                        label: '장애물 · 경고 (OBSTACLE_HAZARD)',
-                        icon: <AlertTriangle className="w-3.5 h-3.5 text-[#EAB308]" />,
-                      },
-                      {
-                        key: 'showSafeRoute' as const,
-                        label: '이동 경로 (trajectory)',
-                        icon: <Route className="w-3.5 h-3.5 text-[#22C55E]" />,
-                      },
-                      {
-                        key: 'showCameraPos' as const,
-                        label: '카메라 · 진입 원점 (0,0)',
-                        icon: <Camera className="w-3.5 h-3.5 text-[#3B82F6]" />,
-                      },
-                      {
-                        key: 'showDoorExit' as const,
-                        label: '문 · 출입구',
-                        icon: <DoorOpen className="w-3.5 h-3.5 text-[#94A3B8]" />,
-                      },
-                    ].map((item) => (
-                      <div
-                        key={item.key}
-                        className="flex items-center justify-between px-3.5 py-2"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-4 flex justify-center">{item.icon}</span>
-                          <span className="text-[12px] font-medium text-[#E2E8F0]">
-                            {item.label}
-                          </span>
-                        </div>
+                      {[1, 3, 5, 10].map((v) => (
                         <button
-                          onClick={() =>
-                            setSettings((s) => ({ ...s, [item.key]: !s[item.key] }))
-                          }
-                          className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer ${
-                            settings[item.key] ? 'bg-[#589BF7]' : 'bg-[#323846]'
+                          key={v}
+                          onClick={() => setMinHits(v)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition ${
+                            minHits === v
+                              ? 'bg-[#1A2639] border-[#4A90E2] text-[#589BF7]'
+                              : 'bg-[#0F1115] border-[#262B36] text-[#949BA6] hover:text-[#F3F5F8]'
                           }`}
                         >
-                          <div
-                            className={`w-4.5 h-4.5 rounded-full bg-white transition-transform ${
-                              settings[item.key] ? 'translate-x-4.5' : 'translate-x-0'
-                            }`}
-                          />
+                          ≥{v}
                         </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Central Spatial Map Canvas inside original bg_card_surface */}
+                  <div
+                    ref={canvasWrapRef}
+                    className="relative flex-1 min-h-[250px] rounded-[14px] bg-[#161920] border border-[#262B36] p-1 select-none overflow-hidden"
+                  >
+                    <canvas
+                      ref={canvasRef}
+                      onPointerDown={handleCanvasPointerDown}
+                      onPointerMove={handleCanvasPointerMove}
+                      onPointerUp={handleCanvasPointerUp}
+                      onPointerCancel={handleCanvasPointerUp}
+                      onWheel={handleCanvasWheel}
+                      className="w-full h-full block rounded-[10px] touch-none cursor-grab active:cursor-grabbing"
+                    />
+
+                    {/* Original 4 Floating Right-Side Map Buttons (zoom in, zoom out, reset, layers) */}
+                    <div className="absolute top-2.5 right-2.5 flex flex-col gap-1.5">
+                      <button
+                        onClick={() => setZoom((z) => Math.min(5, +(z * 1.25).toFixed(2)))}
+                        className="w-8 h-8 rounded-[10px] bg-[#161920]/95 hover:bg-[#1C2029] border border-[#262B36] flex items-center justify-center text-[#F3F5F8] cursor-pointer"
+                        title="확대"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setZoom((z) => Math.max(0.65, +(z * 0.8).toFixed(2)))}
+                        className="w-8 h-8 rounded-[10px] bg-[#161920]/95 hover:bg-[#1C2029] border border-[#262B36] flex items-center justify-center text-[#F3F5F8] cursor-pointer"
+                        title="축소"
+                      >
+                        <ZoomOut className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => {
+                          setZoom(1);
+                          setPan({ x: 0, y: 0 });
+                        }}
+                        className="w-8 h-8 rounded-[10px] bg-[#161920]/95 hover:bg-[#1C2029] border border-[#262B36] flex items-center justify-center text-[#589BF7] cursor-pointer"
+                        title="전체 보기 맞춤"
+                      >
+                        <Crosshair className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setShowLayerPopover((v) => !v)}
+                        className={`w-8 h-8 rounded-[10px] border flex items-center justify-center cursor-pointer ${
+                          showLayerPopover
+                            ? 'bg-[#1A2639] border-[#4A90E2] text-[#589BF7]'
+                            : 'bg-[#161920]/95 hover:bg-[#1C2029] border-[#262B36] text-[#949BA6]'
+                        }`}
+                        title="레이어 필터"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Layer Toggle Popover (keeps map screen uncluttered) */}
+                    {showLayerPopover && (
+                      <div className="absolute top-2.5 right-12 w-44 rounded-[12px] bg-[#161920]/95 border border-[#262B36] p-2.5 text-[11px] space-y-1.5 shadow-xl z-10">
+                        <div className="font-bold text-[#F3F5F8] text-[10.5px] pb-1 border-b border-[#262B36]">
+                          표시 레이어
+                        </div>
+                        <label className="flex items-center justify-between cursor-pointer text-[#949BA6]">
+                          <span>레이더 점군</span>
+                          <input
+                            type="checkbox"
+                            checked={showRadar}
+                            onChange={(e) => setShowRadar(e.target.checked)}
+                            className="accent-[#589BF7]"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between cursor-pointer text-[#949BA6]">
+                          <span>이동 경로</span>
+                          <input
+                            type="checkbox"
+                            checked={showTrajectory}
+                            onChange={(e) => setShowTrajectory(e.target.checked)}
+                            className="accent-[#589BF7]"
+                          />
+                        </label>
+                        {(
+                          [
+                            'FIRE_HOTSPOT',
+                            'PERSON_RESCUE',
+                            'OBSTACLE_HAZARD',
+                            'SAFE_PATH',
+                          ] as const
+                        ).map((poi) => (
+                          <label
+                            key={poi}
+                            className="flex items-center justify-between cursor-pointer text-[#F3F5F8]"
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: getPoiColor(poi) }}
+                              />
+                              <span className="text-[10.5px]">{POI_SHORT_LABEL[poi]}</span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={poiFilters[poi]}
+                              onChange={(e) =>
+                                setPoiFilters((prev) => ({ ...prev, [poi]: e.target.checked }))
+                              }
+                              className="accent-[#589BF7]"
+                            />
+                          </label>
+                        ))}
                       </div>
-                    ))}
+                    )}
+
+                    {/* Subtle POI Legend bottom-right */}
+                    <div className="absolute bottom-2.5 right-2.5 px-2 py-1 rounded-lg bg-[#161920]/85 border border-[#262B36] text-[9.5px] space-y-0.5 pointer-events-none">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                        <span className="text-[#949BA6]">화점(오탐)</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#F97316]" />
+                        <span className="text-[#949BA6]">구조대상</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#A855F7]" />
+                        <span className="text-[#949BA6]">장애물</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
+                        <span className="text-[#949BA6]">안전경로</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Compact Playback Bar matching fragment_map.xml */}
+                  <div className="rounded-[12px] bg-[#161920] border border-[#262B36] px-2.5 py-1.5 flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        if (playbackSec >= totalDurationSec) setPlaybackSec(0);
+                        setIsPlaying((p) => !p);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#1A2639] text-[#589BF7] text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                      {isPlaying ? '정지' : '재생'}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={totalDurationSec}
+                      step={0.5}
+                      value={playbackSec}
+                      onChange={(e) => {
+                        setIsPlaying(false);
+                        setPlaybackSec(Number(e.target.value));
+                      }}
+                      className="flex-1 accent-[#589BF7] h-1.5 cursor-pointer"
+                    />
+                    <span className="text-[10.5px] font-mono text-[#949BA6] shrink-0">
+                      {Math.round(playbackSec)}s/{totalDurationSec}s
+                    </span>
+                  </div>
+
+                  {/* Subtle 1-line UPO attribution matching fragment_map.xml */}
+                  <button
+                    onClick={() => setShowAttributionModal(true)}
+                    className="w-full text-left text-[10px] text-[#949BA6] hover:text-[#F3F5F8] truncate px-0.5 cursor-pointer"
+                  >
+                    출처: {sessionMap.source.name} ({sessionMap.source.license} · 비상업) · 화점 32건 오탐 주의 [자세히]
+                  </button>
+
+                  {/* Original Bottom Tactical Card matching fragment_map.xml */}
+                  {activeClusterItem && selectedCluster && (
+                    <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-3 flex items-center gap-2.5">
+                      <div
+                        className="w-9 h-9 rounded-lg flex items-center justify-center text-white text-[11px] font-bold shrink-0"
+                        style={{ backgroundColor: getPoiColor(activeClusterItem.assessment.poi_type) }}
+                      >
+                        {POI_BADGE_CODE[activeClusterItem.assessment.poi_type]}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[12px] font-bold text-[#F3F5F8] truncate">
+                            {POI_SHORT_LABEL[activeClusterItem.assessment.poi_type]}
+                          </span>
+                          {selectedCluster.items.length > 1 && (
+                            <span className="inline-flex items-center gap-0.5 bg-[#0F1115] border border-[#262B36] rounded px-1 text-[10px] font-mono text-[#949BA6] shrink-0">
+                              <button
+                                onClick={() =>
+                                  setClusterItemIdx((i) =>
+                                    (i - 1 + selectedCluster.items.length) %
+                                    selectedCluster.items.length
+                                  )
+                                }
+                                className="hover:text-[#589BF7] cursor-pointer"
+                              >
+                                <ChevronLeft className="w-2.5 h-2.5" />
+                              </button>
+                              {Math.min(clusterItemIdx + 1, selectedCluster.items.length)}/
+                              {selectedCluster.items.length}
+                              <button
+                                onClick={() =>
+                                  setClusterItemIdx((i) => (i + 1) % selectedCluster.items.length)
+                                }
+                                className="hover:text-[#589BF7] cursor-pointer"
+                              >
+                                <ChevronRight className="w-2.5 h-2.5" />
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] font-mono text-[#589BF7] truncate">
+                          촬영 위치 ({activeClusterItem.pose.x.toFixed(2)}m,{' '}
+                          {activeClusterItem.pose.y.toFixed(2)}m) · Δ{activeClusterItem.deltaMs}ms
+                        </div>
+                        <div className="text-[10px] font-mono text-[#949BA6] truncate">
+                          사진 픽셀 X:{activeClusterItem.assessment.coord_x}, Y:
+                          {activeClusterItem.assessment.coord_y} (m 아님)
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={() => openSnapshotViewer(activeClusterItem.assessment.assessment_id)}
+                        className="px-2.5 py-2 rounded-lg bg-[#589BF7] hover:bg-[#4A90E2] text-[#0F1115] text-[11px] font-bold shrink-0 cursor-pointer"
+                      >
+                        사진 보기
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ---------------- SCREEN 3: GEMINI 2 LIVE CAMERA + MARKER SNAPSHOT VIEWER ---------------- */}
+              {phoneScreen === 'camera' && (
+                <div className="flex-1 flex flex-col overflow-y-auto p-3.5 space-y-2.5 bg-[#0F1115]">
+                  {/* Header matching fragment_camera.xml */}
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[16px] font-bold text-[#F3F5F8]">
+                      {cameraTabMode === 'live' ? 'Gemini 2 현장 카메라' : '마커 스냅샷 · screen_box'}
+                    </h3>
+                    <span className="px-2.5 py-1 rounded-[10px] bg-[#161920] border border-[#262B36] text-[10.5px] font-bold text-[#589BF7]">
+                      {cameraTabMode === 'live'
+                        ? webcamActive
+                          ? '● 기기 카메라 LIVE'
+                          : '● GEMINI 2 LIVE'
+                        : '● 세션 분석 기록'}
+                    </span>
+                  </div>
+
+                  {/* 2-Mode Segment Switch: Live Gemini 2 Shooting ↔ Marker Snapshot History */}
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[12px] bg-[#161920] border border-[#262B36]">
+                    <button
+                      onClick={() => setCameraTabMode('live')}
+                      className={`py-1.5 rounded-[9px] text-[11px] font-bold cursor-pointer transition ${
+                        cameraTabMode === 'live'
+                          ? 'bg-[#1A2639] text-[#589BF7]'
+                          : 'text-[#949BA6] hover:text-[#F3F5F8]'
+                      }`}
+                    >
+                      실시간 카메라 (Gemini 2)
+                    </button>
+                    <button
+                      onClick={() => setCameraTabMode('snapshot')}
+                      className={`py-1.5 rounded-[9px] text-[11px] font-bold cursor-pointer transition ${
+                        cameraTabMode === 'snapshot'
+                          ? 'bg-[#1A2639] text-[#589BF7]'
+                          : 'text-[#949BA6] hover:text-[#F3F5F8]'
+                      }`}
+                    >
+                      마커 스냅샷 ({assessments.length})
+                    </button>
+                  </div>
+
+                  {/* ============ SUB-MODE A: LIVE GEMINI 2 CAMERA & INSTANT CAPTURE ============ */}
+                  {cameraTabMode === 'live' && (
+                    <>
+                      {/* Live Gemini 2 Viewfinder */}
+                      <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-2">
+                        <div className="relative w-full aspect-[5/4] rounded-[10px] overflow-hidden bg-[#0A0D12]">
+                          {webcamActive ? (
+                            <video
+                              ref={videoRef}
+                              autoPlay
+                              playsInline
+                              muted
+                              className={`w-full h-full object-cover ${
+                                geminiStreamMode === 'DEPTH'
+                                  ? 'hue-rotate-180 contrast-150 saturate-150'
+                                  : ''
+                              }`}
+                            />
+                          ) : (
+                            <img
+                              src={
+                                capturePoiPreset === 'PERSON_RESCUE'
+                                  ? '/static/snapshots/snapshot_m1_step4_person.jpg'
+                                  : capturePoiPreset === 'FIRE_HOTSPOT'
+                                  ? '/static/snapshots/snapshot_m1_step6_fire.jpg'
+                                  : '/static/snapshots/snapshot_m1_step8_obstacle.jpg'
+                              }
+                              alt="Orbbec Gemini 2 Live Feed"
+                              className={`w-full h-full object-cover transition ${
+                                geminiStreamMode === 'DEPTH'
+                                  ? 'hue-rotate-[190deg] contrast-150 saturate-200 brightness-90'
+                                  : 'opacity-90'
+                              }`}
+                            />
+                          )}
+
+                          {/* Shutter Flash Feedback */}
+                          {shutterFlash && (
+                            <div className="absolute inset-0 bg-white/80 pointer-events-none" />
+                          )}
+
+                          {/* Top HUD: Stream Info + Real Webcam Toggle */}
+                          <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
+                            <span className="px-2 py-0.5 rounded bg-[#0F1115]/90 border border-[#262B36] text-[10px] font-mono text-[#F3F5F8] flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444] animate-pulse" />
+                              Gemini 2 · {geminiStreamMode} · 1280×800
+                            </span>
+                            <button
+                              onClick={toggleWebcam}
+                              className="px-2 py-0.5 rounded bg-[#0F1115]/90 hover:bg-[#1C2029] border border-[#262B36] text-[10px] font-semibold text-[#589BF7] flex items-center gap-1 cursor-pointer"
+                            >
+                              {webcamActive ? (
+                                <>
+                                  <VideoOff className="w-3 h-3" />
+                                  웹캠 끄기
+                                </>
+                              ) : (
+                                <>
+                                  <Video className="w-3 h-3" />
+                                  실제 카메라
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {/* Center RGB-D Crosshair & Live Depth Readout */}
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                            <div className="relative w-14 h-14">
+                              <span className="absolute left-1/2 top-0 bottom-0 w-px bg-[#589BF7]/60" />
+                              <span className="absolute top-1/2 left-0 right-0 h-px bg-[#589BF7]/60" />
+                              <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-[#589BF7]" />
+                              <span className="absolute -bottom-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0F1115]/85 text-[9.5px] font-mono text-[#589BF7] whitespace-nowrap">
+                                Depth 2.4m
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Live AI Overlay Box when AI_OVERLAY is active */}
+                          {geminiStreamMode === 'AI_OVERLAY' && (
+                            <div
+                              style={{ borderColor: getPoiColor(capturePoiPreset) }}
+                              className="absolute left-[28%] top-[24%] w-[44%] h-[52%] border-2 border-dashed rounded-sm pointer-events-none"
+                            >
+                              <span
+                                style={{ backgroundColor: getPoiColor(capturePoiPreset) }}
+                                className="absolute -top-5 left-0 px-1.5 py-0.5 text-[9.5px] font-bold text-white rounded whitespace-nowrap"
+                              >
+                                Gemma 실시간 감지 · {POI_BADGE_CODE[capturePoiPreset]}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {webcamError && (
+                        <div className="text-[10.5px] text-[#FCA5A5] bg-[#EF4444]/15 border border-[#EF4444]/30 rounded-lg px-2.5 py-1.5">
+                          {webcamError} (시뮬레이션 Gemini 2 피드로 계속 촬영할 수 있습니다)
+                        </div>
+                      )}
+
+                      {/* Gemini 2 Mode Selector + Instant Capture Shutter Panel */}
+                      <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-3 space-y-2.5">
+                        {/* RGB / Depth / AI Overlay */}
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              ['RGB', 'RGB 영상'],
+                              ['DEPTH', 'Depth (m)'],
+                              ['AI_OVERLAY', 'AI 오버레이'],
+                            ] as const
+                          ).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              onClick={() => setGeminiStreamMode(mode)}
+                              className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                                geminiStreamMode === mode
+                                  ? 'bg-[#1A2639] border-[#4A90E2] text-[#589BF7]'
+                                  : 'bg-[#0F1115] border-[#262B36] text-[#949BA6] hover:text-[#F3F5F8]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Quick Target Tag for Instant Capture */}
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              'PERSON_RESCUE',
+                              'FIRE_HOTSPOT',
+                              'OBSTACLE_HAZARD',
+                              'SAFE_PATH',
+                            ] as const
+                          ).map((poi) => (
+                            <button
+                              key={poi}
+                              onClick={() => setCapturePoiPreset(poi)}
+                              className={`py-1 rounded-md text-[10px] font-semibold border flex items-center justify-center gap-1 cursor-pointer ${
+                                capturePoiPreset === poi
+                                  ? 'bg-[#1C2029] border-[#589BF7] text-[#F3F5F8]'
+                                  : 'bg-[#0F1115] border-[#262B36] text-[#949BA6]'
+                              }`}
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: getPoiColor(poi) }}
+                              />
+                              {POI_BADGE_CODE[poi]}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Instant Shutter Button */}
+                        <button
+                          onClick={handleInstantCapture}
+                          className="w-full py-2.5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.99] text-white text-xs font-bold flex items-center justify-center gap-2 shadow cursor-pointer transition"
+                        >
+                          <Aperture className="w-4 h-4" />
+                          지금 촬영 · Gemma AI 분석 & 지도에 등록
+                        </button>
+
+                        {lastCaptureToast && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] bg-[#1A2639] border border-[#4A90E2]/50 text-[#589BF7] rounded-lg px-2.5 py-1.5">
+                            <span className="truncate">{lastCaptureToast}</span>
+                            <button
+                              onClick={() => setPhoneScreen('map')}
+                              className="underline font-bold shrink-0 cursor-pointer"
+                            >
+                              지도 확인
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Recent Captures Quick Access */}
+                      <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-3 space-y-2">
+                        <div className="flex items-center justify-between text-[11.5px]">
+                          <span className="font-bold text-[#F3F5F8]">
+                            방금 촬영 / 최근 Gemma 분석 ({assessments.length}건)
+                          </span>
+                          <button
+                            onClick={() => setCameraTabMode('snapshot')}
+                            className="text-[11px] text-[#589BF7] font-semibold cursor-pointer"
+                          >
+                            전체 보기 →
+                          </button>
+                        </div>
+                        <div className="space-y-1.5">
+                          {assessments.slice(0, 4).map((item) => (
+                            <button
+                              key={item.assessment_id}
+                              onClick={() => {
+                                setViewerAssessmentId(item.assessment_id);
+                                setCameraTabMode('snapshot');
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-[10px] bg-[#0F1115] border border-[#262B36] hover:border-[#4A90E2] text-[11px] flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: getPoiColor(item.poi_type) }}
+                                />
+                                <span className="truncate text-[#F3F5F8]">
+                                  #{item.frame_id} · {item.situation_summary}
+                                </span>
+                              </div>
+                              <span className="font-mono text-[10px] text-[#636B78] shrink-0">
+                                {formatUnixMsTime(item.timestamp)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* ============ SUB-MODE B: MISSION 2 MARKER SNAPSHOT & screen_box VIEWER ============ */}
+                  {cameraTabMode === 'snapshot' && viewerAssessment && (
+                    <>
+                      {/* Mission 2 FIRE_HOTSPOT False Positive Notice (only for UPO Mission 2 records) */}
+                      {viewerAssessment.poi_type === 'FIRE_HOTSPOT' &&
+                        viewerAssessment.device_id !== 'GEMINI2-EDGE-01' && (
+                          <div className="rounded-[12px] bg-[#EF4444]/15 border border-[#EF4444]/35 p-2.5 flex items-start gap-2 text-[11px] text-[#FCA5A5]">
+                            <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" />
+                            <span>
+                              <strong>[미션 2 오탐 주의]</strong> UPO 시험 영상에는 실제 화염이
+                              없으며, 화점 32건은 Gemma 지시문 개선 전 오탐입니다.
+                            </span>
+                          </div>
+                        )}
+
+                      {/* Snapshot Card matching bg_card_surface */}
+                      <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-2">
+                        <div className="relative w-full aspect-[5/4] rounded-[10px] overflow-hidden bg-black">
+                          <img
+                            src={resolveSnapshotUrl(viewerAssessment.snapshot_url)}
+                            alt={viewerAssessment.situation_summary}
+                            className="w-full h-full object-cover opacity-90"
+                          />
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#0F1115]/90 border border-[#262B36] text-[10px] font-mono text-[#F3F5F8]">
+                            #{viewerAssessment.assessment_id} | {viewerAssessment.hazard_level} |{' '}
+                            {formatUnixMsTime(viewerAssessment.timestamp)}
+                          </span>
+
+                          {viewerAssessment.detected_objects.map((obj, idx) => {
+                            const [x1, y1, x2, y2] = obj.screen_box;
+                            const imgW = viewerAssessment.image_width || 1280;
+                            const imgH = viewerAssessment.image_height || 1024;
+                            const leftPct = Math.max(0, (x1 / imgW) * 100);
+                            const topPct = Math.max(0, (y1 / imgH) * 100);
+                            const widthPct = Math.max(4, ((x2 - x1) / imgW) * 100);
+                            const heightPct = Math.max(4, ((y2 - y1) / imgH) * 100);
+                            const boxColor = getPoiColor(viewerAssessment.poi_type);
+
+                            return (
+                              <div
+                                key={idx}
+                                style={{
+                                  left: `${leftPct}%`,
+                                  top: `${topPct}%`,
+                                  width: `${widthPct}%`,
+                                  height: `${heightPct}%`,
+                                  borderColor: boxColor,
+                                }}
+                                className="absolute border-2 rounded-sm"
+                              >
+                                <span
+                                  style={{ backgroundColor: boxColor }}
+                                  className="absolute -top-5 left-0 px-1.5 py-0.5 text-[9.5px] font-bold text-white rounded whitespace-nowrap"
+                                >
+                                  {obj.class}: {obj.description}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Active Mode Card matching bg_card_mode_active */}
+                      <div className="rounded-[14px] bg-[#1A2639] border border-[#4A90E2] p-3.5 space-y-1.5">
+                        <div className="text-[13px] font-bold text-[#F3F5F8]">
+                          {getPoiLabel(viewerAssessment.poi_type)}
+                        </div>
+                        <p className="text-[11.5px] text-[#F3F5F8]/90 leading-relaxed">
+                          {viewerAssessment.situation_summary}
+                        </p>
+                        <div className="text-[11px] font-mono text-[#589BF7] pt-0.5">
+                          • 촬영 위치(m):{' '}
+                          {viewerMatchedPose
+                            ? `(${viewerMatchedPose.pose.x.toFixed(2)}m, ${viewerMatchedPose.pose.y.toFixed(2)}m) · Δ${viewerMatchedPose.deltaMs}ms`
+                            : '1초 이내 경로 없음'}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#949BA6]">
+                          • 사진 픽셀 (m 아님): X:{viewerAssessment.coord_x}, Y:
+                          {viewerAssessment.coord_y}
+                        </div>
+                        <p className="text-[11px] text-[#949BA6] pt-1 border-t border-[#4A90E2]/25">
+                          권고: {viewerAssessment.action_recommendation}
+                        </p>
+                      </div>
+
+                      {/* Filter Pills */}
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {(
+                          [
+                            ['ALL', `전체 ${assessments.length}`],
+                            ['PERSON_RESCUE', `구조 ${poiCounts.PERSON_RESCUE}`],
+                            ['FIRE_HOTSPOT', `화점 ${poiCounts.FIRE_HOTSPOT}`],
+                            ['OBSTACLE_HAZARD', `장애물 ${poiCounts.OBSTACLE_HAZARD}`],
+                            ['SAFE_PATH', `안전 ${poiCounts.SAFE_PATH}`],
+                          ] as const
+                        ).map(([tabKey, label]) => (
+                          <button
+                            key={tabKey}
+                            onClick={() => setCameraPoiTab(tabKey)}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer border ${
+                              cameraPoiTab === tabKey
+                                ? 'bg-[#1A2639] border-[#4A90E2] text-[#589BF7]'
+                                : 'bg-[#161920] border-[#262B36] text-[#949BA6]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Assessment List */}
+                      <div className="space-y-1.5">
+                        {filteredCameraList.slice(0, 25).map((item) => {
+                          const active = item.assessment_id === viewerAssessment.assessment_id;
+                          return (
+                            <button
+                              key={item.assessment_id}
+                              onClick={() => setViewerAssessmentId(item.assessment_id)}
+                              className={`w-full text-left px-3 py-2 rounded-[12px] border text-[11px] flex items-center justify-between gap-2 cursor-pointer transition ${
+                                active
+                                  ? 'bg-[#1A2639] border-[#4A90E2] text-[#F3F5F8]'
+                                  : 'bg-[#161920] border-[#262B36] text-[#949BA6] hover:text-[#F3F5F8]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: getPoiColor(item.poi_type) }}
+                                />
+                                <span className="truncate">
+                                  #{item.frame_id} · {item.situation_summary}
+                                </span>
+                              </div>
+                              <span className="font-mono text-[10px] text-[#636B78] shrink-0">
+                                {formatUnixMsTime(item.timestamp)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* ---------------- SCREEN 4: ORIGINAL SETTINGS SCREEN ---------------- */}
+              {phoneScreen === 'settings' && (
+                <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs bg-[#0F1115]">
+                  <div className="flex items-center gap-2 pb-1">
+                    <SlidersHorizontal className="w-4 h-4 text-[#589BF7]" />
+                    <h3 className="text-[16px] font-bold text-[#F3F5F8]">설정 및 데이터 출처</h3>
+                  </div>
+
+                  {/* Data Source Card */}
+                  <div className="space-y-1.5">
+                    <div className="text-[13px] font-bold text-[#F3F5F8]">
+                      데이터 소스 (FakeRepository / 실서버)
+                    </div>
+                    <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-3.5 space-y-2.5">
+                      <label className="flex items-center justify-between cursor-pointer">
+                        <span className="text-[#F3F5F8]">오프라인 패키지 모드 (assets/api)</span>
+                        <input
+                          type="checkbox"
+                          checked={useOfflinePackage}
+                          onChange={(e) => {
+                            if (e.target.checked) handleResetToOfflineMission2();
+                            else handleConnectLiveServer();
+                          }}
+                          className="accent-[#589BF7]"
+                        />
+                      </label>
+                      <div className="text-[11px] font-mono text-[#949BA6] bg-[#0F1115] border border-[#262B36] rounded-lg px-2.5 py-1.5">
+                        {serverBaseUrl} · Mission #{missionId} · {terminalId}
+                      </div>
+                      <button
+                        onClick={handleConnectLiveServer}
+                        disabled={apiBusy}
+                        className="w-full py-2 rounded-lg bg-[#589BF7] hover:bg-[#4A90E2] text-[#0F1115] text-xs font-bold cursor-pointer"
+                      >
+                        {apiBusy ? '서버 인증 중...' : '설정 저장 및 서버 인증'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Marker & Trajectory Filters */}
+                  <div className="space-y-1.5">
+                    <div className="text-[13px] font-bold text-[#F3F5F8]">
+                      마커 · 경로 표시 필터 (3.4장 시맨틱 컬러)
+                    </div>
+                    <div className="rounded-[14px] bg-[#161920] border border-[#262B36] px-3.5 py-2 divide-y divide-[#262B36]">
+                      {(
+                        [
+                          'FIRE_HOTSPOT',
+                          'PERSON_RESCUE',
+                          'OBSTACLE_HAZARD',
+                          'SAFE_PATH',
+                        ] as const
+                      ).map((poi) => (
+                        <label
+                          key={poi}
+                          className="flex items-center justify-between py-2.5 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 text-[#F3F5F8]">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: getPoiColor(poi) }}
+                            />
+                            {POI_SHORT_LABEL[poi]} ({poiCounts[poi]}건)
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={poiFilters[poi]}
+                            onChange={(e) =>
+                              setPoiFilters((prev) => ({ ...prev, [poi]: e.target.checked }))
+                            }
+                            className="accent-[#589BF7]"
+                          />
+                        </label>
+                      ))}
+                      <label className="flex items-center justify-between py-2.5 cursor-pointer">
+                        <span className="text-[#F3F5F8]">이동 경로 (trajectory)</span>
+                        <input
+                          type="checkbox"
+                          checked={showTrajectory}
+                          onChange={(e) => setShowTrajectory(e.target.checked)}
+                          className="accent-[#589BF7]"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* UPO Attribution Card in original bg_card_surface style */}
+                  <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-3.5 space-y-1.5">
+                    <div className="text-[12.5px] font-bold text-[#589BF7]">
+                      공개 데이터셋 출처 및 라이선스 (비상업 시험용)
+                    </div>
+                    <div className="text-[11px] text-[#949BA6] leading-relaxed space-y-1">
+                      <div>• 데이터: {sessionMap.source.name} (experiment_7)</div>
+                      <div>• 라이선스: {sessionMap.source.license} (외부 배포·상업 이용 금지)</div>
+                      <div className="font-mono text-[10px] text-[#F3F5F8]/80 bg-[#0F1115] border border-[#262B36] rounded p-2">
+                        {sessionMap.source.citation}
+                      </div>
+                      {sessionMap.warnings.map((w) => (
+                        <div key={w}>• {WARNING_KR[w] ?? w}</div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Original Bottom Action Row */}
+                  <div className="grid grid-cols-2 gap-2.5 pb-2">
+                    <button
+                      onClick={handleResetAllFilters}
+                      className="py-2.5 rounded-xl bg-[#1A2639] text-[#589BF7] font-bold cursor-pointer"
+                    >
+                      전체 표시
+                    </button>
+                    <button
+                      onClick={handleResetToOfflineMission2}
+                      className="py-2.5 rounded-xl bg-[#1C2029] text-[#F3F5F8] font-bold cursor-pointer"
+                    >
+                      기본값 복원
+                    </button>
                   </div>
                 </div>
+              )}
 
-                {/* Bottom Action Buttons (전체 표시 | 기본값 복원) */}
-                <div className="grid grid-cols-2 gap-2.5 mt-4">
-                  <button
-                    onClick={() =>
-                      setSettings({
-                        ...DEFAULT_SETTINGS,
-                        timeFilter: '전체',
-                        showObservedTime: true,
-                      })
-                    }
-                    className="py-2.5 rounded-xl bg-[#182234] border border-[#4A90E2] text-[#589BF7] text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    전체 표시
-                  </button>
-                  <button
-                    onClick={() => setSettings(DEFAULT_SETTINGS)}
-                    className="py-2.5 rounded-xl bg-[#1B1F28] border border-[#2B313F] text-[#CBD5E1] text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    기본값 복원
-                  </button>
+              {/* UPO Attribution & Warnings Modal (Original surface card styling) */}
+              {showAttributionModal && (
+                <div className="absolute inset-0 bg-black/75 z-20 flex items-center justify-center p-4">
+                  <div className="w-full rounded-[16px] bg-[#161920] border border-[#262B36] p-4 space-y-2.5 text-xs shadow-2xl max-h-[88%] overflow-y-auto">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-bold text-[#589BF7]">데이터 출처 및 주의사항</h4>
+                      <button
+                        onClick={() => setShowAttributionModal(false)}
+                        className="text-[#949BA6] hover:text-[#F3F5F8] px-2 py-0.5 rounded bg-[#1C2029] cursor-pointer"
+                      >
+                        닫기
+                      </button>
+                    </div>
+                    <div className="text-[11px] space-y-1.5 text-[#F3F5F8]">
+                      <p>
+                        <strong>출처:</strong> {sessionMap.source.name} ({sessionMap.source.license})
+                      </p>
+                      <p className="font-mono text-[10px] bg-[#0F1115] p-2 rounded-lg border border-[#262B36] text-[#949BA6]">
+                        {sessionMap.source.citation}
+                      </p>
+                      <p className="text-[#FCA5A5] bg-[#EF4444]/15 border border-[#EF4444]/30 rounded-lg p-2">
+                        미션 2 화점(FIRE_HOTSPOT) 32건은 Gemma 프롬프트 개선 전 오탐입니다. 실제
+                        화재로 해석하지 마십시오.
+                      </p>
+                    </div>
+                    <ul className="space-y-1 text-[10.5px] text-[#949BA6]">
+                      {sessionMap.warnings.map((w) => (
+                        <li key={w}>• {WARNING_KR[w] ?? w}</li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
-            {/* ===============================================================
-                BOTTOM NAVIGATION BAR (지도 | 카메라 | 설정)
-                =============================================================== */}
-            {activeScreen !== 'splash' && (
-              <div className="h-[62px] bg-[#14171E] border-t border-[#222733] px-3 py-1.5 grid grid-cols-3 gap-2 shrink-0">
-                <button
-                  onClick={() => setActiveScreen('map')}
-                  className={`rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                    activeScreen === 'map'
-                      ? 'bg-[#192436] text-[#589BF7]'
-                      : 'text-[#8A93A2] hover:text-white'
-                  }`}
-                >
-                  <MapIcon className="w-4 h-4" />
-                  <span className="text-[10px] font-semibold">지도</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveScreen('camera')}
-                  className={`rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                    activeScreen === 'camera'
-                      ? 'bg-[#192436] text-[#589BF7]'
-                      : 'text-[#8A93A2] hover:text-white'
-                  }`}
-                >
-                  <Camera className="w-4 h-4" />
-                  <span className="text-[10px] font-semibold">카메라</span>
-                </button>
-
-                <button
-                  onClick={() => setActiveScreen('settings')}
-                  className={`rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                    activeScreen === 'settings'
-                      ? 'bg-[#192436] text-[#589BF7]'
-                      : 'text-[#8A93A2] hover:text-white'
-                  }`}
-                >
-                  <Settings className="w-4 h-4" />
-                  <span className="text-[10px] font-semibold">설정</span>
-                </button>
-              </div>
+            {/* Original Bottom Navigation Bar matching activity_main.xml (#13161C + bg_tab_selected) */}
+            {phoneScreen !== 'splash' && (
+              <nav className="grid grid-cols-3 gap-1.5 bg-[#13161C] border-t border-[#262B36] px-3 py-2">
+                {(
+                  [
+                    ['map', '공간지도', MapIcon],
+                    ['camera', '카메라', Camera],
+                    ['settings', '설정', Settings],
+                  ] as const
+                ).map(([tab, label, Icon]) => {
+                  const active = phoneScreen === tab;
+                  return (
+                    <button
+                      key={tab}
+                      onClick={() => {
+                        if (tab === 'camera') setCameraTabMode('live');
+                        setPhoneScreen(tab);
+                      }}
+                      className={`py-2 rounded-[12px] flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer transition ${
+                        active
+                          ? 'bg-[#1A2639] text-[#589BF7]'
+                          : 'text-[#949BA6] hover:text-[#F3F5F8]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
             )}
           </div>
         </section>
 
-        {/* -----------------------------------------------------------------
-            RIGHT COLUMN (7 Cols): Android Studio Code & GitHub Repo Sync Console
-            ----------------------------------------------------------------- */}
-        <section className="lg:col-span-7 flex flex-col gap-5">
-          {/* Top Mode Tabs for Right Panel */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#13161E] p-2 rounded-2xl border border-[#222733]">
+        {/* ================================================================
+            RIGHT COLUMN: Android Code Explorer / API v4.1 / Section 5 Checklist
+           ================================================================ */}
+        <section className="rounded-2xl bg-[#161920] border border-[#262B36] overflow-hidden flex flex-col min-h-[750px]">
+          {/* Panel Header Tabs */}
+          <div className="px-4 py-2.5 bg-[#13161C] border-b border-[#262B36] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setRightTab('code')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
-                  rightTab === 'code'
-                    ? 'bg-[#589BF7] text-[#090D16]'
-                    : 'text-[#949BA6] hover:text-white'
-                }`}
-              >
-                <Code2 className="w-4 h-4" />
-                안드로이드 스튜디오 코드 (GitHub 서버 규격 9장 완비)
-              </button>
-
-              <button
-                onClick={() => setRightTab('backend')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
-                  rightTab === 'backend'
-                    ? 'bg-[#589BF7] text-[#090D16]'
-                    : 'text-[#949BA6] hover:text-white'
-                }`}
-              >
-                <Server className="w-4 h-4" />
-                ZeroJ1nZero/RescueAI 서버 · 카메라 연동 콘솔
-              </button>
-
-              <button
-                onClick={() => setRightTab('reference')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
-                  rightTab === 'reference'
-                    ? 'bg-[#589BF7] text-[#090D16]'
-                    : 'text-[#949BA6] hover:text-white'
-                }`}
-              >
-                <Smartphone className="w-4 h-4" />
-                폴더 구조 & 연동 체크리스트
-              </button>
+              {(
+                [
+                  ['code', 'Android Studio 코드 (Java/XML)', Code2],
+                  ['backend', '서버 API v4.1 & assets 가이드', Server],
+                  ['checklist', '5장 완료 기준 검증', CheckCircle2],
+                ] as const
+              ).map(([tab, label, Icon]) => (
+                <button
+                  key={tab}
+                  onClick={() => setRightTab(tab)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    rightTab === tab
+                      ? 'bg-[#1A2639] text-[#589BF7] border border-[#4A90E2]/40'
+                      : 'text-[#949BA6] hover:text-[#F3F5F8] hover:bg-[#1C2029]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {label}
+                </button>
+              ))}
             </div>
 
-            <div className="flex items-center gap-1.5 px-2">
-              <span className="text-[11px] text-[#8A93A2] hidden sm:inline">패키지:</span>
-              <input
-                type="text"
-                value={androidPackage}
-                onChange={(e) => setAndroidPackage(e.target.value)}
-                aria-label="Android Package Name"
-                className="w-44 bg-[#0D0F14] border border-[#2B3242] rounded-lg px-2.5 py-1 text-xs font-mono text-[#589BF7] focus:outline-none focus:border-[#589BF7]"
-              />
-            </div>
+            {rightTab === 'code' && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-[#949BA6]">패키지:</span>
+                {(['com.example.rescueai', 'com.example.capston'] as const).map((pkg) => (
+                  <button
+                    key={pkg}
+                    onClick={() => setSelectedPackage(pkg)}
+                    className={`px-2 py-1 rounded-md font-mono text-[11px] border cursor-pointer ${
+                      selectedPackage === pkg
+                        ? 'bg-[#1A2639] border-[#4A90E2] text-[#589BF7]'
+                        : 'bg-[#0F1115] border-[#262B36] text-[#949BA6] hover:text-[#F3F5F8]'
+                    }`}
+                  >
+                    {pkg}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* ===============================================================
-              TAB 1: ANDROID STUDIO JAVA & XML SOURCE EXPLORER
-              =============================================================== */}
+          {/* ---------------- TAB 1: ANDROID CODE EXPLORER ---------------- */}
           {rightTab === 'code' && (
-            <div className="bg-[#12151C] rounded-2xl border border-[#222733] overflow-hidden flex flex-col">
-              <div className="p-4 border-b border-[#1E232E] bg-[#161922] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-bold text-white flex items-center gap-2">
-                    <FolderOpen className="w-4 h-4 text-[#589BF7]" />
-                    <span>
-                      GitHub <code className="text-[#589BF7]">docs/api_specification.md 9장</code> 수정사항이 100% 반영된 Java/XML 파일
-                    </span>
+            <div className="flex-1 grid grid-cols-1 lg:grid-cols-[260px_1fr] min-h-[680px]">
+              <aside className="border-b lg:border-b-0 lg:border-r border-[#262B36] bg-[#13161C] p-3 overflow-y-auto max-h-[700px] space-y-4">
+                <div className="rounded-xl bg-[#1A2639] border border-[#4A90E2]/40 p-2.5 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#589BF7]">
+                    <GitBranch className="w-3.5 h-3.5" />
+                    Android Studio 바로 실행 ZIP
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {(['com.example.rescueai', 'com.example.capston'] as const).map((pkg) => (
-                      <button
-                        key={pkg}
-                        onClick={() => setAndroidPackage(pkg)}
-                        className={`px-2 py-0.5 rounded text-[11px] font-mono cursor-pointer transition-colors ${
-                          androidPackage === pkg
-                            ? 'bg-[#1E2B42] text-[#589BF7] border border-[#4A90E2]'
-                            : 'bg-[#11141B] text-[#8A93A2] border border-[#232836] hover:text-white'
-                        }`}
-                      >
-                        {pkg}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {(
-                    [
-                      '1. kotlin+java > com.example.capston',
-                      '2. res > layout',
-                      '3. res > drawable & values',
-                      '4. manifests & Gradle Scripts',
-                    ] as const
-                  ).map((cat) => (
-                    <div
-                      key={cat}
-                      className="p-2.5 rounded-xl bg-[#11141B] border border-[#232836]"
-                    >
-                      <div className="text-[11px] font-bold text-[#589BF7] font-mono mb-2">
-                        📁 {applyPackageName(cat)}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {ANDROID_PROJECT_FILES.filter((f) => f.category === cat).map((file) => (
-                          <button
-                            key={file.path}
-                            onClick={() => setSelectedFile(file)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors flex items-center gap-1 cursor-pointer ${
-                              selectedFile.path === file.path
-                                ? 'bg-[#589BF7] text-[#090D16] font-bold'
-                                : 'bg-[#1A1E28] text-[#CBD5E1] border border-[#262C3A] hover:text-white'
-                            }`}
-                          >
-                            <FileCode className="w-3 h-3 shrink-0" />
-                            <span>{file.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* 1-Click GitHub android branch ZIP + Git Push Box */}
-                <div className="p-3 rounded-xl bg-[#0F1724] border border-[#38BDF8]/40 flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="text-xs font-bold text-[#38BDF8]">
-                      🚀 GitHub `android` 브랜치(`com.example.rescueai`)로 한 번에 올리는 법
-                    </div>
-                    <p className="text-[11px] text-[#CBD5E1]">
-                      우측 ZIP을 받아 <code>C:\Users\USER\AndroidStudioProjects\RescueAI</code> 폴더에 압축 해제(덮어쓰기)한 뒤 터미널에서 아래 1줄만 실행하세요:
-                    </p>
-                    <code className="block text-[11px] font-mono text-emerald-300 bg-[#090D14] px-2.5 py-1.5 rounded border border-[#1E293B]">
-                      git checkout android &amp;&amp; git add app/src/main &amp;&amp; git commit -m &quot;feat(android): sync with server API spec section 9&quot; &amp;&amp; git push origin android
-                    </code>
-                  </div>
+                  <p className="text-[11px] text-[#949BA6] leading-relaxed">
+                    Gradle 래퍼·app/build.gradle.kts·Java/XML({ANDROID_PROJECT_FILES.length}개)·미션 2
+                    assets/api 포함 (server + embedded 통합)
+                  </p>
                   <a
-                    href="/rescueai-android-branch.zip"
+                    href="/rescueai-android-branch.zip?v=2"
                     download="rescueai-android-branch.zip"
-                    className="px-3.5 py-2 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#090D16] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[#589BF7] hover:bg-[#4A90E2] text-[#0F1115] text-[11px] font-bold transition"
                   >
-                    📦 rescueai-android-branch.zip 다운로드
+                    <Download className="w-3.5 h-3.5" />
+                    Android Studio ZIP 내려받기
                   </a>
                 </div>
-              </div>
 
-              {/* Active File Banner */}
-              <div className="px-4 py-3 bg-[#141821] border-b border-[#1E232E] flex flex-wrap items-center justify-between gap-4">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-white font-mono">
-                      {selectedFile.name}
-                    </span>
-                    <span className="text-[11px] font-mono text-[#589BF7]">
-                      → {applyPackageName(selectedFile.studioLocation)}
-                    </span>
+                {groupedCodeFiles.map(([category, files]) => (
+                  <div key={category} className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#949BA6] px-1">
+                      <FolderOpen className="w-3.5 h-3.5 text-[#589BF7]/80" />
+                      <span className="truncate">{transformPackagePath(category, selectedPackage)}</span>
+                    </div>
+                    <div className="space-y-0.5 pl-1">
+                      {files.map((file) => {
+                        const active = file.path === activeCodeFile.path;
+                        return (
+                          <button
+                            key={file.path}
+                            onClick={() => setSelectedFilePath(file.path)}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-mono flex items-center gap-2 transition cursor-pointer ${
+                              active
+                                ? 'bg-[#1A2639] text-[#589BF7] border border-[#4A90E2]/40'
+                                : 'text-[#949BA6] hover:text-[#F3F5F8] hover:bg-[#1C2029] border border-transparent'
+                            }`}
+                          >
+                            <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                            <span className="truncate">{file.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="text-xs text-amber-300 font-medium">
-                    💡 넣는 법: {applyPackageName(selectedFile.howToCreate)}
+                ))}
+              </aside>
+
+              <div className="flex flex-col min-w-0 bg-[#0F1115]">
+                <div className="px-4 py-3 bg-[#161920] border-b border-[#262B36] flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-mono font-bold text-[#589BF7] truncate">
+                      {transformPackagePath(activeCodeFile.path, selectedPackage)}
+                    </div>
+                    <p className="text-[11px] text-[#949BA6] mt-0.5">{activeCodeFile.description}</p>
                   </div>
-                  <p className="text-[11px] text-[#949BA6]">{applyPackageName(selectedFile.description)}</p>
+                  <button
+                    onClick={() =>
+                      copyText(
+                        transformPackageContent(activeCodeFile.content, selectedPackage),
+                        activeCodeFile.path
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1C2029] hover:bg-[#262B36] text-xs font-semibold text-[#F3F5F8] border border-[#262B36] cursor-pointer shrink-0"
+                  >
+                    {copiedId === activeCodeFile.path ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+                        복사됨
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        코드 복사
+                      </>
+                    )}
+                  </button>
                 </div>
-                <button
-                  onClick={() => handleCopyCode(selectedFile)}
-                  className="px-3.5 py-2 rounded-lg bg-[#589BF7] hover:bg-[#6FA8F9] text-xs font-bold text-[#090D16] flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  {copiedPath === selectedFile.path ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>복사 완료! 붙여넣기 하세요</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>{selectedFile.name} 코드 복사</span>
-                    </>
-                  )}
-                </button>
-              </div>
 
-              {/* Code Viewer */}
-              <div className="p-4 overflow-x-auto max-h-[540px] overflow-y-auto bg-[#0D0F14]">
-                <pre className="text-[12px] leading-relaxed font-mono text-[#E2E8F0]">
-                  <code>{applyPackageName(selectedFile.content)}</code>
+                <div className="px-4 py-1.5 bg-[#13161C] border-b border-[#262B36] text-[11px] text-[#949BA6]">
+                  Android Studio 위치:{' '}
+                  <span className="font-mono text-[#F3F5F8]">
+                    {transformPackagePath(activeCodeFile.studioLocation, selectedPackage)}
+                  </span>
+                </div>
+
+                <pre className="flex-1 p-4 overflow-auto max-h-[610px] text-[12px] leading-relaxed font-mono text-[#F3F5F8]/90 bg-[#0D0F14]">
+                  <code>{transformPackageContent(activeCodeFile.content, selectedPackage)}</code>
                 </pre>
               </div>
             </div>
           )}
 
-          {/* ===============================================================
-              TAB 2: GITHUB REPO SERVER & EDGE/FIRE_VISION INTEGRATION CONSOLE
-              =============================================================== */}
+          {/* ---------------- TAB 2: BACKEND API v4.1 & ASSETS ---------------- */}
           {rightTab === 'backend' && (
-            <div className="bg-[#12151C] rounded-2xl border border-[#222733] p-5 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#1F2430]">
-                <div>
-                  <h2 className="text-base font-bold text-white flex items-center gap-2">
-                    <ShieldCheck className="w-5 h-5 text-[#589BF7]" />
-                    ZeroJ1nZero/RescueAI 서버(`server/`) & 카메라(`edge/fire_vision/`) 실연동
-                  </h2>
-                  <p className="text-xs text-[#949BA6] mt-1">
-                    저장소 <code className="text-[#589BF7]">docs/api_specification.md 5·6·9장</code> 규격에 맞춰 SSD 세션 가져오기(`import_fire_vision_session.py`), `/map-state`, `/ai-assessments`, `/session-maps`, WebSocket(`"type"` 분기)을 테스트합니다.
-                  </p>
-                </div>
-                <a
-                  href="https://github.com/ZeroJ1nZero/RescueAI"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-[#1A1E28] border border-[#2E3545] text-xs font-mono text-[#589BF7] flex items-center gap-1.5 hover:text-white"
-                >
-                  <span>GitHub 저장소 열기</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              </div>
-
-              {/* Summary of Repo Server + Camera Pipeline */}
-              <div className="bg-[#171B24] rounded-xl p-4 border border-[#252B39] space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Radio className="w-4 h-4 text-[#38BDF8]" />
-                    <span className="text-xs font-bold text-white">
-                      저장소 실구현 파이프라인 (edge/fire_vision ➔ import_fire_vision_session.py ➔ Android)
-                    </span>
+            <div className="p-5 space-y-5 overflow-y-auto max-h-[700px] bg-[#0F1115]">
+              <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#F3F5F8] flex items-center gap-2">
+                      <Radio className="w-4 h-4 text-[#589BF7]" />
+                      FastAPI 실서버 연결 테스트 (API v4.1)
+                    </h3>
+                    <p className="text-xs text-[#949BA6] mt-0.5">
+                      로그인 후 모든 요청에 <code className="text-[#589BF7]">Authorization: Bearer</code>{' '}
+                      및 <code className="text-[#589BF7]">X-Terminal-Id</code> 헤더를 함께 전송합니다.
+                    </p>
                   </div>
+                  <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-[#0F1115] border border-[#262B36] text-[#589BF7]">
+                    {apiStatus}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 text-xs">
+                  <label className="md:col-span-2 space-y-1">
+                    <span className="text-[#949BA6]">서버 주소 (Base URL)</span>
+                    <input
+                      value={serverBaseUrl}
+                      onChange={(e) => setServerBaseUrl(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-[#0F1115] border border-[#262B36] text-[#F3F5F8] font-mono"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[#949BA6]">X-Terminal-Id</span>
+                    <input
+                      value={terminalId}
+                      onChange={(e) => setTerminalId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-[#0F1115] border border-[#262B36] text-[#F3F5F8] font-mono"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[#949BA6]">Mission</span>
+                      <input
+                        type="number"
+                        value={missionId}
+                        onChange={(e) => setMissionId(Number(e.target.value))}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F1115] border border-[#262B36] text-[#F3F5F8] font-mono"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#949BA6]">Map ID</span>
+                      <input
+                        type="number"
+                        value={sessionMapId}
+                        onChange={(e) => setSessionMapId(Number(e.target.value))}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F1115] border border-[#262B36] text-[#F3F5F8] font-mono"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
-                    onClick={() => {
-                      setSessionRadarMode(true);
-                      setActiveScreen('map');
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-[#1E2B42] text-[#38BDF8] border border-[#38BDF8]/40 text-[11px] font-semibold cursor-pointer hover:bg-[#263754]"
+                    onClick={handleConnectLiveServer}
+                    disabled={apiBusy}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#589BF7] hover:bg-[#4A90E2] text-[#0F1115] text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    좌측 지도에서 session.h5 점군 보기
+                    <RefreshCw className={`w-3.5 h-3.5 ${apiBusy ? 'animate-spin' : ''}`} />
+                    로그인 + 세션 지도 & AI 168건 불러오기
                   </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
-                  <div className="p-3 rounded-xl bg-[#11141C] border border-[#222836]">
-                    <div className="font-bold text-[#38BDF8] mb-1">
-                      1. edge/fire_vision (SSD 세션)
-                    </div>
-                    <p className="text-[11px] text-[#949BA6] leading-relaxed">
-                      Jetson Orin + Orbbec Gemini 2(또는 UPO 데이터셋)가 <code className="text-white">map.json + session.h5</code>를 SSD에 기록합니다.
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-[#11141C] border border-[#222836]">
-                    <div className="font-bold text-[#22D3EE] mb-1">
-                      2. import_fire_vision_session.py
-                    </div>
-                    <p className="text-[11px] text-[#949BA6] leading-relaxed">
-                      0) 이동 경로·레이더 점군을 <code className="text-white">session_maps</code>에 저장 ➔ 1) 프레임 JPEG 선저장 ➔ 2) Gemma 3 4B 분석 후 WebSocket 푸시.
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-[#11141C] border border-[#222836]">
-                    <div className="font-bold text-[#F97316] mb-1">
-                      3. Android 앱 (규격 9장 완비)
-                    </div>
-                    <p className="text-[11px] text-[#949BA6] leading-relaxed">
-                      <code className="text-white">/auth/login</code> JWT 발급 ➔ <code className="text-white">/map-state</code> & <code className="text-white">/session-maps</code> 지도 렌더링 ➔ 카메라 탭에서 <code className="text-white">snapshot_url + screen_box</code> 표시.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Real Repo Snapshot & WebSocket Push Simulator */}
-              <div className="bg-[#171B24] rounded-xl p-4 border border-[#252B39]">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <Terminal className="w-4 h-4 text-[#F97316]" />
-                    <span className="text-xs font-bold text-white">
-                      저장소 스냅샷 3종 (`server/static/snapshots/`) 실시간 WebSocket 푸시 시험
+                  <button
+                    onClick={handleResetToOfflineMission2}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1C2029] hover:bg-[#262B36] text-[#F3F5F8] text-xs font-semibold border border-[#262B36] cursor-pointer"
+                  >
+                    오프라인 미션 2 패키지 복원
+                  </button>
+                  {jwtToken && (
+                    <span className="text-[11px] font-mono text-[#22C55E]">
+                      JWT 확보됨 ({jwtToken.slice(0, 14)}…)
                     </span>
-                  </div>
-                  <span className="text-[11px] font-mono text-[#8A93A2]">
-                    POST /api/v1/missions/1/notify/assessments
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  { assessments.map((a) => (
-                    <button
-                      key={a.assessment_id}
-                      onClick={() => {
-                        triggerFireVisionImportPush(a);
-                        setActiveScreen('camera');
-                      }}
-                      className="p-3 rounded-xl bg-[#1E2330] hover:bg-[#252B3B] border border-[#2F374A] text-left transition-colors cursor-pointer"
-                    >
-                      <div
-                        className={`text-xs font-bold font-mono ${
-                          a.poi_type === 'PERSON_RESCUE'
-                            ? 'text-red-400'
-                            : a.poi_type === 'FIRE_HOTSPOT'
-                            ? 'text-orange-400'
-                            : 'text-amber-400'
-                        }`}
-                      >
-                        Assessment #{a.assessment_id} (Frame #{a.frame_id})
-                      </div>
-                      <div className="text-xs text-white font-semibold mt-1 truncate">
-                        {a.title}
-                      </div>
-                      <div className="text-[10px] text-[#8A93A2] font-mono mt-1">
-                        화면 위치 X:{a.coord_x}, Y:{a.coord_y}
-                      </div>
-                    </button>
-                  ))}
+                  )}
                 </div>
               </div>
 
-              {/* Live WebSocket & REST API Log Stream */}
-              <div>
-                <div className="flex items-center justify-between mb-2.5">
-                  <span className="text-xs font-bold text-[#CBD5E1] flex items-center gap-1.5">
-                    <Activity className="w-4 h-4 text-emerald-400" />
-                    실시간 API / WebSocket 패킷 로그 (ws://.../ws/missions/1/dashboard?token=JWT)
-                  </span>
-                  <span className="text-[11px] font-mono text-[#8A93A2]">
-                    총 {telemetryLogs.length}건 수신됨
-                  </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-4 space-y-2.5">
+                  <h4 className="text-xs font-bold text-[#F3F5F8]">
+                    안드로이드 assets/ 배치 구조 (FakeRepository)
+                  </h4>
+                  <pre className="text-[11px] font-mono text-[#F3F5F8]/85 bg-[#0F1115] p-3 rounded-lg border border-[#262B36] overflow-x-auto leading-relaxed">
+{`app/src/main/assets/
+├── api/
+│   ├── missions_active.json
+│   ├── mission2_session-maps.json
+│   ├── mission2_session-map_1.json      # 경로 3,320 + 레이더 9,824
+│   ├── mission2_session-map_1_alignment.json
+│   ├── mission2_ai-assessments.json     # Gemma 마커 168건
+│   └── building_1.json
+└── snapshots/
+    └── *.jpg                            # 1280×1024 스냅샷 168장`}
+                  </pre>
                 </div>
 
-                <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                  {telemetryLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="p-3.5 rounded-xl bg-[#0E1016] border border-[#202531]"
-                    >
-                      <div className="flex items-center justify-between text-xs mb-1.5">
-                        <span className={`font-mono font-bold ${log.badgeColor}`}>
-                          {log.direction}
-                        </span>
-                        <span className="font-mono text-[#7D8592]">{log.time}</span>
-                      </div>
-                      <div className="text-xs font-medium text-[#E2E8F0] mb-2">
-                        {log.summary}
-                      </div>
-                      <pre className="text-[11px] font-mono text-[#949BA6] bg-[#141720] p-2.5 rounded-lg overflow-x-auto">
-                        {log.payload}
-                      </pre>
-                    </div>
+                <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-4 space-y-2.5">
+                  <h4 className="text-xs font-bold text-[#F3F5F8]">
+                    server + embedded 실서버 연동 순서 & WebSocket
+                  </h4>
+                  <ol className="text-[11px] text-[#949BA6] space-y-1.5 list-decimal list-inside">
+                    <li>
+                      <span className="text-[#F3F5F8] font-semibold">embedded 적재:</span>{' '}
+                      <code>python -m app.scripts.import_fire_vision_session --session session.h5 --mission-id 2</code>
+                    </li>
+                    <li>
+                      <code className="text-[#589BF7]">POST /api/v1/auth/login</code> — 바디{' '}
+                      <code>{`{"service_number":"FIRE-CMD-101","pin":"123456"}`}</code> + 헤더{' '}
+                      <code>X-Terminal-Id: TAB-HQ-001</code>
+                    </li>
+                    <li>
+                      <code className="text-[#589BF7]">GET /api/v1/missions/2/session-maps</code>로
+                      최신 <code>session_map_id</code> 자동 조회 후 지도·AI 168건 로드
+                    </li>
+                    <li>
+                      모든 요청에 <code>Authorization: Bearer &lt;token&gt;</code> +{' '}
+                      <code>X-Terminal-Id</code> 동시 포함
+                    </li>
+                    <li>
+                      <code className="text-[#F97316]">
+                        ws://&lt;서버&gt;:8000/ws/missions/2/dashboard?token=&lt;jwt&gt;
+                      </code>{' '}
+                      — 이벤트 필드는 <code>&quot;type&quot;</code> (<code>AI_MARKER_ALERT</code>,{' '}
+                      <code>ASSESSMENTS_IMPORTED</code>)
+                    </li>
+                  </ol>
+                </div>
+              </div>
+
+              <div className="rounded-[14px] bg-[#161920] border border-[#262B36] p-4 space-y-2">
+                <div className="text-xs font-bold text-[#F3F5F8]">통신 & FakeRepository 로그</div>
+                <div className="font-mono text-[11px] bg-[#0F1115] rounded-lg border border-[#262B36] p-3 space-y-1 max-h-40 overflow-y-auto text-[#949BA6]">
+                  {wsLogs.map((l, idx) => (
+                    <div key={idx}>{l}</div>
                   ))}
                 </div>
               </div>
             </div>
           )}
 
-          {/* ===============================================================
-              TAB 3: REPO INTEGRATION CHECKLIST & FOLDER TREE VIEWER
-              =============================================================== */}
-          {rightTab === 'reference' && (
-            <div className="bg-[#12151C] rounded-2xl border border-[#222733] p-5 space-y-5">
-              <div>
-                <h3 className="text-sm font-bold text-white">
-                  1. GitHub `docs/api_specification.md` 9장 (안드로이드 앱 연동 가이드) 반영 내역
+          {/* ---------------- TAB 3: SECTION 5 CHECKLIST ---------------- */}
+          {rightTab === 'checklist' && (
+            <div className="p-5 space-y-4 overflow-y-auto max-h-[700px] bg-[#0F1115]">
+              <div className="rounded-[14px] bg-[#1A2639] border border-[#4A90E2]/45 p-4">
+                <h3 className="text-sm font-bold text-[#589BF7] flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4" />
+                  미션 2 공간지도 개발 패키지 · 5장 완료 기준 검증
                 </h3>
-                <p className="text-xs text-[#949BA6] mt-0.5 mb-3">
-                  저장소 서버 코드(`server/app/api/v1/endpoints/`) 및 9장 대조표에서 지적된 모든 항목을 Java/XML 코드에 반영 완료했습니다.
+                <p className="text-xs text-[#949BA6] mt-1">
+                  기존 RescueAI 다크 UI 디자인을 유지하면서 6가지 완료 기준을 모두 충족합니다.
                 </p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-3 rounded-xl bg-[#161A23] border border-[#252B39]">
-                    <div className="font-bold text-emerald-400">✓ 9.2~9.3 로그인 & JWT 자동 연동</div>
-                    <p className="text-[11px] text-[#949BA6] mt-1">
-                      앱 시작 시 <code>/auth/terminal/check</code> ➔ <code>/auth/login</code>(<code>FIRE-CMD-101</code> / <code>123456</code>)을 호출하여 <code>access_token</code>과 중첩 <code>officer</code> DTO를 저장합니다.
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#161A23] border border-[#252B39]">
-                    <div className="font-bold text-emerald-400">✓ 9.5~9.6 /map-state & /ai-assessments DTO 일치</div>
-                    <p className="text-[11px] text-[#949BA6] mt-1">
-                      <code>active_markers</code>, <code>assessment_id</code>, 중첩 <code>coord.x/y</code>, <code>detected_objects[].screen_box</code>, <code>snapshot_url</code> 필드명을 서버 스키마와 1:1로 맞췄습니다.
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#161A23] border border-[#252B39]">
-                    <div className="font-bold text-emerald-400">✓ 9.7 WebSocket "type" 키 분기 & 재조회</div>
-                    <p className="text-[11px] text-[#949BA6] mt-1">
-                      기존 <code>"event"</code> 대신 <code>"type"</code> 키로 분기하며, <code>ASSESSMENTS_IMPORTED</code> 수신 시 <code>/map-state</code>와 <code>/ai-assessments</code>를 즉시 재조회합니다.
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#161A23] border border-[#252B39]">
-                    <div className="font-bold text-emerald-400">✓ 9.8~9.9 카메라 탭 스냅샷+박스 뷰어 전환</div>
-                    <p className="text-[11px] text-[#949BA6] mt-1">
-                      삭제된 <code>/telemetry/raw·batch</code> 전송 코드를 제거하고, <code>snapshot_url</code> 이미지 위에 <code>screen_box</code> 박스(person=Red, fire=Orange, 기타=Yellow)와 <code>화면 위치 X:..., Y:... (2D 프레임 기준)</code>을 그립니다.
-                    </p>
-                  </div>
-                </div>
               </div>
 
-              <div>
-                <h3 className="text-sm font-bold text-white">
-                  2. 안드로이드 스튜디오 프로젝트 폴더 구조 (`{androidPackage}`)
-                </h3>
-                <p className="text-xs text-[#949BA6] mt-0.5 mb-3">
-                  저장소 `android/` 브랜치(`com.example.rescueai`) 또는 로컬 프로젝트(`com.example.capston`)의 패키지 폴더에 Java 파일 9개를 덮어쓰면 즉시 빌드됩니다.
-                </p>
-                <div className="rounded-xl overflow-hidden border border-[#232834] bg-[#0B0D11] p-3 flex justify-center">
-                  <img
-                    src="/public/assets/aistudio/image_cb179b6e.png"
-                    alt="회원님의 안드로이드 스튜디오 폴더 트리"
-                    referrerPolicy="no-referrer"
-                    className="max-h-[260px] w-auto object-contain rounded-lg"
-                  />
-                </div>
+              <div className="space-y-2.5">
+                {[
+                  {
+                    title: '1. 이동 경로 모양·좌표계 정합 (+X 전진 위, +Y 좌측, 도면 미오버레이)',
+                    detail: `시작점 (0,0) 하단 진입 → 위(+X) 진행 · alignment="${sessionMap.alignment.status}" (1m 격자 + 축척 막대) · submap_id 변경 시 경로 단절 · 진행 화살표 (-sin(yaw), -cos(yaw))`,
+                    metric: `${sessionMap.trajectory.length.toLocaleString()}점 / ${sessionMap.trajectory_length_m}m`,
+                  },
+                  {
+                    title: '2. 레이더 hit_count 슬라이더 필터링 (≥5에서 벽 윤곽 선명)',
+                    detail: `≥1: ${radarStats.ge1.toLocaleString()}점 | ≥3: ${radarStats.ge3.toLocaleString()}점 | ≥5: ${radarStats.ge5.toLocaleString()}점 | ≥10: ${radarStats.ge10.toLocaleString()}점`,
+                    metric: `현재 ≥${minHits} (${radarStats.current.toLocaleString()}점)`,
+                  },
+                  {
+                    title: '3. AI 마커 168건 시각 기반 경로 배치 (poseAt ≤ 1000ms) + 클러스터링',
+                    detail:
+                      'coord_x/y를 m로 절대 사용하지 않고 trajectory 이진탐색으로 촬영 위치 배치. 화면 거리 클러스터 개수 배지 및 3.4절 4색(빨강/주황/보라/초록) 적용.',
+                    metric: `${placedAssessments.length}/${assessments.length}건 (최대 Δ${maxMatchedDeltaMs}ms)`,
+                  },
+                  {
+                    title: '4. 마커 탭 → 스냅샷 사진 + 비례 축소 screen_box + 오탐 주의 표시',
+                    detail:
+                      '1280×1024 원본 픽셀 기준 [x1,y1,x2,y2]를 표시 사진 크기에 비례 스케일링. 미션 2 FIRE_HOTSPOT 32건 오탐 경고 배너 표시.',
+                    metric: `화점 ${poiCounts.FIRE_HOTSPOT} · 구조 ${poiCounts.PERSON_RESCUE} · 장애물 ${poiCounts.OBSTACLE_HAZARD}`,
+                  },
+                  {
+                    title: '5. 데이터 출처(UPO, CC BY-NC-SA 3.0) 및 warnings 앱 화면 표시',
+                    detail:
+                      '지도 하단 출처 표기, 상세 모달, 설정 탭 출처 카드에 source.name, license, citation 및 5가지 데이터 한계(warnings)를 명시.',
+                    metric: `warnings ${sessionMap.warnings.length}항목 표기`,
+                  },
+                  {
+                    title: '6. 단위 엄격 분리 — "m"는 경로/레이더만, coord_x/y는 사진 픽셀',
+                    detail:
+                      '마커 카드와 스냅샷 뷰어에서 "촬영 위치 (m)"와 "사진 픽셀 위치 (m 아님)"을 명확히 분리 표기.',
+                    metric: '단위 혼동 0건',
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.title}
+                    className="rounded-[14px] bg-[#161920] border border-[#262B36] p-3.5 flex items-start justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="text-xs font-bold text-[#F3F5F8] flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
+                        {item.title}
+                      </div>
+                      <p className="text-[11px] text-[#949BA6] leading-relaxed pl-6">
+                        {item.detail}
+                      </p>
+                    </div>
+                    <span className="text-[10.5px] font-mono px-2 py-1 rounded-lg bg-[#1A2639] border border-[#4A90E2]/35 text-[#589BF7] shrink-0">
+                      {item.metric}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           )}
