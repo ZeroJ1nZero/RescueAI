@@ -12,7 +12,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Double, JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -109,8 +109,8 @@ class SessionMapAlignment(Base):
     session_map_id: Mapped[int] = mapped_column(
         ForeignKey("session_maps.session_map_id", ondelete="CASCADE"), primary_key=True)
     status: Mapped[str] = mapped_column(String(16), default="unset", nullable=False)  # unset / estimated / confirmed
-    entry_latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    entry_longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    entry_latitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    entry_longitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
     entry_heading_deg: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # 진북 기준 시계 방향, 세션 +X 방향
     offset_east_m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)      # 수동 보정
     offset_north_m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

@@ -27,7 +27,12 @@ from app.schemas.telemetry import (
     MapMissionStateResponse,
     MapAlertMarker,
 )
+from app.models.live_map import LiveSession
+from app.services import live_map as live_svc
 from app.services.mission_manager import mission_manager
+from app.services.markers import (
+    marker_message as _marker_message, marker_title as _marker_title, objects_of as _objects_of, source_of as _source_of,
+)
 
 router = APIRouter(prefix="/missions", tags=["출동 작전 세션 및 실시간 데이터"])
 
@@ -164,40 +169,6 @@ class AssessmentNotifyRequest(BaseModel):
     source: str = Field(default="external", max_length=50, description="알림 출처 (예: fire_vision_import)")
 
 
-def _objects_of(a: AIAssessment) -> list:
-    """assessment_json의 detected_objects 중 형식이 맞는 항목만 반환 (옛 기록의 잘못된 항목 때문에 조회가 실패하지 않도록)"""
-    out = []
-    for o in (a.assessment_json or {}).get("detected_objects") or []:
-        try:
-            out.append(DetectedObjectItem.model_validate(o))
-        except Exception:
-            continue
-    return out
-
-
-def _marker_message(a: AIAssessment) -> dict:
-    """ai_assessments 행 → 실시간 파이프라인과 같은 형식의 AI_MARKER_ALERT 메시지"""
-    title_prefix = "🔥 화재 위험" if a.poi_type == POIType.FIRE_HOTSPOT else (
-        "🚨 구조 대상자 발견" if a.human_detected else "⚠️ 현장 위험 주의"
-    )
-    aj = a.assessment_json or {}
-    return {
-        "type": "AI_MARKER_ALERT",
-        "mission_id": a.mission_id,
-        "assessment_id": a.assessment_id,
-        "timestamp": a.timestamp,
-        "frame_id": aj.get("frame_id"),
-        "hazard_level": a.hazard_level.value,
-        "poi_type": a.poi_type.value if a.poi_type else POIType.OBSTACLE_HAZARD.value,
-        "title": f"[{a.hazard_level.value}] {title_prefix}",
-        "summary": a.situation_summary,
-        "action_recommendation": a.action_recommendation,
-        "coord": {"x": a.coord_x or 0.0, "y": a.coord_y or 0.0, "z": a.coord_z or 0.0},
-        "detected_objects": [o.model_dump(by_alias=True) for o in _objects_of(a)],
-        "snapshot_url": f"/static/{a.snapshot_path}" if a.snapshot_path else None,
-    }
-
-
 @router.post(
     "/{mission_id}/notify/assessments",
     summary="[내부 연동] 서버 밖에서 저장된 AI 판단 결과를 관제 앱에 실시간 푸시",
@@ -263,6 +234,8 @@ async def notify_assessments(
 )
 def get_mission_map_state(
     mission_id: int,
+    include_hidden: bool = False,
+    current_only: bool = False,
     db: Session = Depends(get_db),
     officer: User = Depends(get_current_officer)
 ):
@@ -284,25 +257,33 @@ def get_mission_map_state(
         AIAssessment.mission_id == mission_id
     ).order_by(AIAssessment.timestamp.asc()).all()
 
+    if current_only:  # 다른 실시간 세션의 마커는 뺌 (실시간 세션이 아닌 마커는 남김)
+        cur = live_svc.current_session(db.query(LiveSession).filter(
+            LiveSession.mission_id == mission_id).order_by(LiveSession.live_session_id).all())
+        keep = (None, cur.live_session_id if cur else None)
+        ai_logs = [a for a in ai_logs if (a.assessment_json or {}).get("live_session_id") in keep]
+
+    # 구조 완료·지난 레이더 감지는 뺌 (GET /live와 같은 기준)
+    state = live_svc.marker_visibility(ai_logs, live_svc.static_session_ids(db, mission_id))
     active_markers = []
     for item in ai_logs:
+        if not include_hidden and state.get(item.assessment_id) in ("resolved", "expired"):
+            continue
         if item.hazard_level in (HazardLevel.CRITICAL, HazardLevel.WARNING) or item.human_detected:
-            title_prefix = "🔥 화재 위험" if item.poi_type == POIType.FIRE_HOTSPOT else (
-                "🚨 구조 대상자 발견" if item.human_detected else "⚠️ 현장 위험 주의"
-            )
             active_markers.append(MapAlertMarker(
                 mission_id=mission_id,
                 assessment_id=item.assessment_id,
                 timestamp=item.timestamp,
                 hazard_level=item.hazard_level,
                 poi_type=item.poi_type or POIType.OBSTACLE_HAZARD,
-                title=f"[{item.hazard_level.value}] {title_prefix}",
+                title=_marker_title(item),
                 summary=item.situation_summary,
                 action_recommendation=item.action_recommendation,
                 coord=Coordinate3D(x=item.coord_x or 0.0, y=item.coord_y or 0.0, z=item.coord_z or 0.0),
                 snapshot_url=f"/static/{item.snapshot_path}" if item.snapshot_path else None,
                 frame_id=(item.assessment_json or {}).get("frame_id"),
-                detected_objects=_objects_of(item)
+                detected_objects=_objects_of(item),
+                source=_source_of(item),
             ))
 
     return MapMissionStateResponse(

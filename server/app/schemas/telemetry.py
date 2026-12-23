@@ -177,6 +177,7 @@ class MapAlertMarker(BaseModel):
     snapshot_url: Optional[str] = None
     frame_id: Optional[int] = Field(None, description="세션 내 프레임 번호")
     detected_objects: List[DetectedObjectItem] = Field(default=[], description="탐지 물체 목록 — 스냅샷 위 박스 표시용")
+    source: str = Field("gemma", description="마커를 만든 센서: gemma(사진 분석) / radar(레이더 움직임 감지)")
 
 
 class MapMissionStateResponse(BaseModel):

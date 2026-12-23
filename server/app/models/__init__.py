@@ -9,6 +9,10 @@ from app.models.sensor import SensorLog
 from app.models.raw_telemetry import RawTelemetryLog
 from app.models.ai_assessment import AIAssessment, HazardLevel, POIType
 from app.models.session_map import SessionMap, SessionTrajectoryPoint, SessionMapPoint, SessionMapAlignment
+from app.models.live_map import (
+    MissionBuildingOutline, LiveSession, LiveTrajectoryPoint, LiveAlignment, LiveFloorEvent, LiveFrame,
+    LiveRadarDetection,
+)
 
 __all__ = [
     "Base",
@@ -32,4 +36,10 @@ __all__ = [
     "SessionTrajectoryPoint",
     "SessionMapPoint",
     "SessionMapAlignment",
+    "MissionBuildingOutline",
+    "LiveSession",
+    "LiveTrajectoryPoint",
+    "LiveAlignment",
+    "LiveFloorEvent",
+    "LiveFrame",
 ]
