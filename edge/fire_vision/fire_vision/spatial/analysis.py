@@ -3,6 +3,7 @@
 Open3D is RGB-D odometry, not loop-closing SLAM. No absent estimator is replaced
 with identity poses. Synthetic poses are accepted only for synthetic sources.
 """
+import platform
 import time
 import numpy as np
 
@@ -69,6 +70,8 @@ class PoseEstimator:
             raise ValueError("pose.open3d_method must be legacy or tensor")
         # Odometry-only downscale (poses stay metric; K is rescaled). 0.5 halves pixel motion
         # so a 4-level pyramid follows ~20 cm/frame at 3 m (measured; 640 px follows ~10 cm).
+        # Open3D's CPU build has the tensor image filters only on x86 (IPP); on aarch64 every call raises
+        self.portable = bool(config.get("tensor_portable", platform.machine().lower() in ("aarch64", "arm64")))
         self.scale = float(config.get("odometry_scale", 1.0))
         if not 0 < self.scale <= 1:
             raise ValueError("pose.odometry_scale must be in (0, 1]")
@@ -209,6 +212,8 @@ class PoseEstimator:
 
     def _odometry_tensor(self, rgb, depth, K, depth_index, timestamp):
         o3d = self.o3d
+        if self.portable:
+            return self._odometry_portable(rgb, depth, K, depth_index, timestamp)
         tod = o3d.t.pipelines.odometry
         current = o3d.t.geometry.RGBDImage(o3d.t.geometry.Image(np.ascontiguousarray(rgb)),
                                            o3d.t.geometry.Image(np.ascontiguousarray(depth)))
@@ -225,6 +230,22 @@ class PoseEstimator:
             return self._fail(depth_index, timestamp, "odometry_tracking_failed")
         T = result.transformation.numpy()
         if not np.isfinite(T).all() or result.fitness < float(self.config.get("min_fitness", .3)):
+            return self._fail(depth_index, timestamp, "odometry_tracking_failed")
+        return self._integrate(T, depth_index, timestamp)
+
+    def _odometry_portable(self, rgb, depth, K, depth_index, timestamp):
+        from .portable_odometry import odometry, prepare
+        max_depth = float(self.config.get("max_depth_m", 10.))
+        current = prepare(self.o3d, rgb, depth, max_depth)
+        previous, self.previous = self.previous, current
+        if previous is None:
+            return self._record(depth_index, timestamp, "initializing", reason="odometry_needs_second_frame")
+        try:
+            T, fitness = odometry(self.o3d, previous, current, K, self._prior(timestamp),
+                                  self.config.get("tensor_iterations", (10, 10, 5, 3)))
+        except RuntimeError:
+            return self._fail(depth_index, timestamp, "odometry_tracking_failed")
+        if not np.isfinite(T).all() or fitness < float(self.config.get("min_fitness", .3)):
             return self._fail(depth_index, timestamp, "odometry_tracking_failed")
         return self._integrate(T, depth_index, timestamp)
 
