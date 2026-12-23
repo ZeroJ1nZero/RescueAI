@@ -17,7 +17,7 @@ from .geometry import Synchronizer
 from .io import StatusLED
 from .runtime import inspect_runtime
 from .sources import make_source
-from .storage import Exporter, RawRecorder, StorageGuard, strict_json
+from .storage import Exporter, LiveOnlyRecorder, RawRecorder, StorageGuard, strict_json
 from .types import Capture
 
 
@@ -27,7 +27,10 @@ class SessionController:
         self.config=config
         self.source_factory=source_factory
         self.pipeline_factory=pipeline_factory
-        self.recorder_factory=recorder_factory
+        save_raw=config["storage"].get("save_raw",True)
+        if not isinstance(save_raw,bool): raise ValueError("storage.save_raw must be true or false")
+        self.save_raw=save_raw
+        self.recorder_factory=recorder_factory if save_raw else LiveOnlyRecorder
         self.led=led or StatusLED()
         self.lock=threading.RLock()
         self.state="ERROR"
@@ -276,7 +279,7 @@ class SessionController:
                                 if len(pending)>4: resolve(*pending.popleft())
                         raw_q.task_done()
                         self.health.queues(raw=raw_q.qsize(),ai=ai_q.qsize(),result=result_q.qsize())
-                    self.health.add("hdf5_file_bytes_before_finalize",recorder.path.stat().st_size)
+                    if self.save_raw: self.health.add("hdf5_file_bytes_before_finalize",recorder.path.stat().st_size)
                 except Exception as exc:
                     fail(exc)
                     writer_failed.set()
@@ -311,8 +314,12 @@ class SessionController:
             if errors: raise RuntimeError(errors[0])
             self.guard.check()
             metrics=self.health.snapshot(time.monotonic()-final_started)
-            self.result=Exporter(self.session_directory,self.config).finalize(metadata,pipeline.features,metrics,final_started)
-            logging.info("result_ready=%s finalization_total_s=%.6f",self.session_directory/"map.json",time.monotonic()-final_started)
+            if self.save_raw:
+                self.result=Exporter(self.session_directory,self.config).finalize(metadata,pipeline.features,metrics,final_started)
+                logging.info("result_ready=%s finalization_total_s=%.6f",self.session_directory/"map.json",time.monotonic()-final_started)
+            else:
+                (self.session_directory/"live_only.json").write_text(strict_json({"saved_raw":False,"health":metrics}),encoding="utf-8")
+                logging.info("live_only: raw data not saved, finalization_total_s=%.6f",time.monotonic()-final_started)
             with self.lock: self._state("DONE")
         except Exception as exc:
             self.stop_event.set()
