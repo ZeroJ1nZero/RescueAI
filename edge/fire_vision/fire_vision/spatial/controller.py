@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import hashlib
 import logging
+import os
 from pathlib import Path
 import queue
 import threading
@@ -163,6 +164,8 @@ class SessionController:
         workers=[]
         uplink=None
         radar=None
+        preview=None
+        camera=None
         final_started=time.monotonic()
 
         def fail(exc):
@@ -185,6 +188,11 @@ class SessionController:
                     raise ValueError("replay output cannot overwrite input")
             pipeline=self.pipeline_factory(self.config,calibration,metadata)
             self.features=pipeline.features
+            if os.environ.get("RESCUEAI_PREVIEW_DIR"):
+                from .preview import PreviewPublisher
+                preview=PreviewPublisher(os.environ["RESCUEAI_PREVIEW_DIR"],calibration,lambda:{
+                    "state":self.state,"radar":self.radar.status() if self.radar is not None else None,
+                    "live":self.live.status() if self.live is not None else None}).start()
             live_config=self.config.get("live") or {}
             if live_config.get("enabled"):
                 # Server uplink is best effort: it never blocks or fails the recording.
@@ -195,11 +203,15 @@ class SessionController:
                                   self.session_directory.name,
                                   spool_dir=spool_directory(self.config,self.session_directory.name)).start()
                 pipeline.registered_points_stride=uplink.stride
+                if float(live_config.get("camera_hz") or 0)>0:
+                    from .camera_stream import CameraStream
+                    camera=CameraStream(live_config).start()
                 self.live=uplink
                 if radar_config.get("enabled"):
                     # Radar runs beside the camera pipeline; a radar failure only stops radar detections.
                     from .radar import RadarReceiver
                     radar=RadarReceiver(radar_config,uplink.offer_radar)
+                    if preview is not None: radar.on_frame=preview.offer_radar
                     radar.start()
                     self.radar=radar
 
@@ -214,6 +226,8 @@ class SessionController:
                             pipeline.pose_estimator.reset()
                             pipeline.sync.last.clear()
                             epoch=new_epoch
+                        if preview is not None and capture.color is not None: preview.offer_color(capture.color.data,ci)
+                        if camera is not None and capture.color is not None: camera.offer(capture.color.data,ci)
                         result=pipeline.process(capture,ci,di,pair)
                         if uplink is not None:
                             try: uplink.offer(result,capture.color.data if capture.color is not None else None,ci)
@@ -353,6 +367,8 @@ class SessionController:
             except OSError: logging.error("unable to persist failure record")
             with self.lock: self._state("ERROR")
         finally:
+            if preview is not None: preview.stop()
+            if camera is not None: camera.stop()
             if radar is not None: radar.stop()
             if uplink is not None: uplink.close()
             if source is not None:
