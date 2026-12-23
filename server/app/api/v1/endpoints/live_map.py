@@ -14,6 +14,7 @@
   POST /missions/{id}/live/sessions/{sid}/floor          층 전환 (무전 보고 후)
   GET  /missions/{id}/live                               화면 초기화·재동기화 (건물, 세션, 경로, 마커)
 """
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -211,6 +212,25 @@ async def post_floor(mission_id: int, sid: int, req: FloorIn, db: Session = Depe
     return {"floor_event": msg, "session": svc.session_dict(db, s)}
 
 
+@router.post("/{mission_id}/live/markers/{assessment_id}/resolve", summary="[앱] 구조 완료 (마커 숨기기)",
+             description="마커와 그 주변의 같은 종류 마커를 지도에서 숨깁니다. 기록은 지우지 않습니다. undo=true면 되돌립니다.")
+async def resolve_marker(mission_id: int, assessment_id: int, undo: bool = Query(False), db: Session = Depends(get_db),
+                         officer: User = Depends(require_clearance(2))):
+    a = db.get(AIAssessment, assessment_id)
+    if a is None or a.mission_id != mission_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="마커를 찾을 수 없습니다.")
+    aj = dict(a.assessment_json or {})
+    aj.pop("resolved_at", None)
+    aj.pop("resolved_by", None)
+    if not undo:
+        aj.update(resolved_at=int(time.time() * 1000), resolved_by=officer.service_number)
+    a.assessment_json = aj
+    db.commit()
+    msg = {"type": "MARKER_RESOLVED", "mission_id": mission_id, "assessment_id": assessment_id, "resolved": not undo}
+    await mission_manager.broadcast(mission_id, msg)
+    return msg
+
+
 @router.get("/{mission_id}/live", summary="[앱] 실시간 공간지도 전체 상태 (화면 초기화·재연결·정렬 변경 후)",
             description="건물 외곽선, 세션(위치 추정 상태·정렬·현재 층), 경로 점(세션 좌표 + 위경도), Gemma 마커(층·위치)를 돌려줍니다. "
                         "floor를 주면 그 층 레이어만, since_seq를 주면 그 이후 경로 점만 돌려줍니다.")
@@ -219,12 +239,16 @@ def get_live_state(mission_id: int,
                    floor: Optional[int] = Query(None, description="이 층 레이어만"),
                    since_seq: Optional[int] = Query(None, ge=0, description="session_id와 함께: 이 seq 이후 경로 점만"),
                    max_points: int = Query(20000, ge=1, le=200000, description="경로 점이 많으면 고르게 줄임"),
+                   current_only: bool = Query(False, description="지금 보여 줄 세션 하나만 (진행 중, 없으면 마지막)"),
+                   include_hidden: bool = Query(False, description="구조 완료·지난 레이더 마커도 포함"),
                    db: Session = Depends(get_db), officer: User = Depends(get_current_officer)):
     m = _mission(db, mission_id)
     q = db.query(LiveSession).filter(LiveSession.mission_id == mission_id)
     if session_id is not None:
         q = q.filter(LiveSession.live_session_id == session_id)
     sessions = q.order_by(LiveSession.live_session_id).all()
+    if current_only and sessions:
+        sessions = [svc.current_session(sessions)]
     sids = [s.live_session_id for s in sessions]
     aligns = svc.latest_alignments(db, sids)
 
@@ -246,13 +270,17 @@ def get_live_state(mission_id: int,
     radar_rows = db.query(AIAssessment, LiveRadarDetection).join(
         LiveRadarDetection, LiveRadarDetection.log_id == AIAssessment.raw_log_id).filter(
         LiveRadarDetection.live_session_id.in_(sids or [-1])).all()
+    state = svc.marker_visibility([a for a, _ in rows] + [a for a, _ in radar_rows],
+                                  {x.live_session_id for x in sessions if x.pose_backend == "static"})
+    hidden = lambda a: not include_hidden and state.get(a.assessment_id) in ("resolved", "expired")
     for a, fr in rows:
-        if not svc.is_alert(a) or (floor is not None and fr.floor != floor):
+        if hidden(a) or not svc.is_alert(a) or (floor is not None and fr.floor != floor):
             continue
         msg = svc.live_marker_message(a, aligns.get((fr.live_session_id, fr.submap_id)), fr.floor)
+        msg["stale"] = state.get(a.assessment_id) == "stale"
         markers.append(msg)
     for a, rd in radar_rows:
-        if (floor is not None and rd.floor != floor):
+        if hidden(a) or (floor is not None and rd.floor != floor):
             continue
         markers.append(svc.live_marker_message(a, aligns.get((rd.live_session_id, rd.submap_id)), rd.floor))
     markers.sort(key=lambda m: m["timestamp"])

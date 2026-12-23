@@ -27,6 +27,8 @@ from app.schemas.telemetry import (
     MapMissionStateResponse,
     MapAlertMarker,
 )
+from app.models.live_map import LiveSession
+from app.services import live_map as live_svc
 from app.services.mission_manager import mission_manager
 from app.services.markers import (
     marker_message as _marker_message, marker_title as _marker_title, objects_of as _objects_of, source_of as _source_of,
@@ -232,6 +234,8 @@ async def notify_assessments(
 )
 def get_mission_map_state(
     mission_id: int,
+    include_hidden: bool = False,
+    current_only: bool = False,
     db: Session = Depends(get_db),
     officer: User = Depends(get_current_officer)
 ):
@@ -253,8 +257,18 @@ def get_mission_map_state(
         AIAssessment.mission_id == mission_id
     ).order_by(AIAssessment.timestamp.asc()).all()
 
+    if current_only:  # 다른 실시간 세션의 마커는 뺌 (실시간 세션이 아닌 마커는 남김)
+        cur = live_svc.current_session(db.query(LiveSession).filter(
+            LiveSession.mission_id == mission_id).order_by(LiveSession.live_session_id).all())
+        keep = (None, cur.live_session_id if cur else None)
+        ai_logs = [a for a in ai_logs if (a.assessment_json or {}).get("live_session_id") in keep]
+
+    # 구조 완료·지난 레이더 감지는 뺌 (GET /live와 같은 기준)
+    state = live_svc.marker_visibility(ai_logs, live_svc.static_session_ids(db, mission_id))
     active_markers = []
     for item in ai_logs:
+        if not include_hidden and state.get(item.assessment_id) in ("resolved", "expired"):
+            continue
         if item.hazard_level in (HazardLevel.CRITICAL, HazardLevel.WARNING) or item.human_detected:
             active_markers.append(MapAlertMarker(
                 mission_id=mission_id,

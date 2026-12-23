@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     LIVE_RADAR_MERGE_M: float = 1.0              # 레이더 감지가 직전 레이더 마커에서 이 거리 안이면 같은 마커로 갱신
     LIVE_RADAR_MERGE_S: float = 3.0              # ... 그리고 직전 감지에서 이 시간 안일 때 (그보다 쉬면 새 마커)
     LIVE_RADAR_NOTIFY_S: float = 1.0             # 같은 레이더 마커 갱신을 앱에 다시 알리는 최소 간격 (새 마커는 즉시)
+    LIVE_RADAR_SHOW_S: float = 8.0               # 고정 장치 세션: 마지막 감지 뒤 이 시간이 지난 레이더 마커는 지도에서 숨김 (기록은 남음)
+    LIVE_SEEN_SHOW_S: float = 30.0               # 고정 장치 세션: 카메라에 이 시간 동안 다시 안 보인 마커는 stale (앱 '최신만'에서 숨김)
+    LIVE_RESOLVE_RADIUS_M: float = 1.5           # 구조 완료: 이 거리 안의 같은 종류 마커를 함께 숨김
+    LIVE_RESOLVE_QUIET_S: float = 30.0           # 구조 완료 뒤 이 시간 동안 같은 자리의 새 감지도 숨김 (바로 다시 뜨지 않게)
     LIVE_BACKFILL_WINDOW_S: float = 600.0       # 마지막 수신이 이 시간 안인 세션만 메우기 (예전 시험 세션까지 분석하지 않게)
 
     @property

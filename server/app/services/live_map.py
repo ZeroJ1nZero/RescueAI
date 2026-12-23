@@ -785,6 +785,47 @@ def is_alert(a: AIAssessment) -> bool:
     return a.hazard_level in (HazardLevel.CRITICAL, HazardLevel.WARNING) or a.human_detected
 
 
+def marker_visibility(items: List[AIAssessment], static_sids: set, now_ms: Optional[int] = None) -> Dict[int, str]:
+    """assessment_id → "resolved"(구조 완료) / "expired"(지난 레이더 감지) / "stale"(카메라에 다시 안 보임). 없으면 지금 표시할 마커
+
+    expired·stale은 고정 장치(pose_backend=static) 세션만: 이동 세션은 지나온 곳의 마커가 지도 자체라서 남깁니다.
+    구조 완료는 사진마다 따로 저장된 같은 사람의 기록까지 가리도록, 같은 세션·층·종류의 가까운 마커에 함께 적용합니다.
+    """
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    quiet = settings.LIVE_RESOLVE_QUIET_S * 1000.0
+    place = lambda a, aj: (aj.get("live_session_id"), aj.get("floor"), a.poi_type)
+    resolved: Dict[Any, List[Tuple[float, float, float]]] = {}
+    for a in items:
+        aj = a.assessment_json or {}
+        if aj.get("resolved_at"):
+            resolved.setdefault(place(a, aj), []).append((a.coord_x or 0.0, a.coord_y or 0.0, aj["resolved_at"]))
+    out: Dict[int, str] = {}
+    for a in items:
+        aj = a.assessment_json or {}
+        if aj.get("resolved_at") or (aj.get("live_session_id") is not None and any(
+                a.timestamp <= at + quiet and math.hypot((a.coord_x or 0.0) - x, (a.coord_y or 0.0) - y)
+                <= settings.LIVE_RESOLVE_RADIUS_M for x, y, at in resolved.get(place(a, aj), ()))):
+            out[a.assessment_id] = "resolved"
+        elif aj.get("live_session_id") in static_sids:
+            age = now_ms - a.timestamp
+            if aj.get("analyzer") == RADAR_ANALYZER:
+                if age > settings.LIVE_RADAR_SHOW_S * 1000.0:
+                    out[a.assessment_id] = "expired"
+            elif age > settings.LIVE_SEEN_SHOW_S * 1000.0:
+                out[a.assessment_id] = "stale"
+    return out
+
+
+def current_session(sessions: List[LiveSession]) -> Optional[LiveSession]:
+    """앱이 보여 주는 세션: 진행 중인 마지막 세션, 없으면 마지막 세션"""
+    return next((s for s in reversed(sessions) if s.status == "ACTIVE"), sessions[-1] if sessions else None)
+
+
+def static_session_ids(db: Session, mission_id: int) -> set:
+    return {r[0] for r in db.query(LiveSession.live_session_id).filter(
+        LiveSession.mission_id == mission_id, LiveSession.pose_backend == "static").all()}
+
+
 def live_marker_message(a: AIAssessment, al: Optional[LiveAlignment], floor: Optional[int] = None) -> Dict[str, Any]:
     """기존 AI_MARKER_ALERT 형식 + 층·지도 위치(세션 좌표, 위경도). floor: 스냅샷의 현재 층 (정렬로 바로잡힌 값)"""
     msg = marker_message(a)
