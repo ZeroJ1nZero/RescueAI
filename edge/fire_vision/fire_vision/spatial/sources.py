@@ -159,7 +159,7 @@ class ReplaySource:
                 imu.append(sample)
                 continue
             if self.config.get('realtime',False):
-                delay = (host-host_start)/1e9-(time.monotonic()-wall_start)
+                delay = (host-host_start)/1e9/float(self.config.get('speed',1.0))-(time.monotonic()-wall_start)
                 if stop_event.wait(max(0,delay)):
                     return
             capture = Capture(imu=imu)
@@ -425,7 +425,10 @@ class OrbbecSource:
             if time.monotonic()-last_video>timeout:
                 raise RuntimeError('Orbbec camera disconnected or video timeout')
             if color is not None or depth is not None or imu:
+                handed=time.monotonic()
                 yield Capture(color,depth,imu)
+                # Time blocked in the consumer (slow disk) is not camera silence.
+                last_video+=time.monotonic()-handed
         # Stop producers before draining all remaining raw IMU samples.
         self._stop_imu()
         imu=[]

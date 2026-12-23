@@ -42,6 +42,8 @@ def main(argv=None):
         if name=="serve": p.add_argument("--duration",type=float,help="auto-stop each session N seconds after it starts recording")
         if name=="replay":
             p.add_argument("input")
+            p.add_argument("--speed",type=float,default=1.0,
+                           help="with --realtime: playback speed; 0.5 = half speed, so slow odometry skips fewer frames")
             p.add_argument("--realtime",action="store_true",
                            help="replay at recorded speed (host receive times), like a live camera: slow analysis drops frames")
     flush=sub.add_parser("live-flush",help="send what a session left in its live spool (server was unreachable when it ended)")
@@ -117,8 +119,10 @@ def main(argv=None):
         from .io import JetsonGPIO
         config=load_config(args.config)
         if args.command=="replay":
+            if not 0<args.speed<=10: raise ValueError("speed must be in (0, 10]")
+            if args.speed!=1 and not args.realtime: raise ValueError("--speed requires --realtime")
             config=deepcopy(config)
-            config["source"]={"kind":"replay","path":str(Path(args.input).resolve()),"realtime":bool(args.realtime)}
+            config["source"]={"kind":"replay","path":str(Path(args.input).resolve()),"realtime":bool(args.realtime),"speed":args.speed}
         if args.command in ("record","serve") and args.duration is not None and args.duration<=0:
             raise ValueError("duration must be positive")
         controller=SessionController(config)
