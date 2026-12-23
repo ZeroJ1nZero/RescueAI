@@ -7,18 +7,20 @@
   POST /missions/{id}/live/sessions/{sid}/frames         스냅샷 + 깊이 점 → Save-First → Gemma → AI_MARKER_ALERT
   POST /missions/{id}/live/sessions/{sid}/radar          레이더 움직임 감지 → Save-First → 레이더 마커 → AI_MARKER_ALERT (source=radar)
   POST /missions/{id}/live/sessions/{sid}/end            세션 끝
+  PUT  /missions/{id}/live/camera                        카메라 화면 최신 1장 (JPEG, 보기 전용, 저장 안 함)
 
 앱(현장책임자)  Bearer JWT (변경은 보안 2급 이상)
   PUT  /missions/{id}/live/building                      대상 건물 외곽선·층수 (VWorld/OSM에서 고른 것)
   POST /missions/{id}/live/sessions/{sid}/alignment      외곽선 위 대원 위치·방향·층 찍기
   POST /missions/{id}/live/sessions/{sid}/floor          층 전환 (무전 보고 후)
   GET  /missions/{id}/live                               화면 초기화·재동기화 (건물, 세션, 경로, 마커)
+  GET  /missions/{id}/live/camera                        카메라 화면 최신 1장 (JPEG)
 """
 import time
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_officer, require_clearance, verify_edge_device
@@ -162,7 +164,44 @@ async def end_live_session(mission_id: int, sid: int, device: Device = Depends(v
     return {"ended": True, "session": svc.session_dict(db, s)}
 
 
+# 카메라 화면: 작전별 최신 1장만 메모리에 둠 (DB·디스크에 남기지 않음)
+CAMERA_MAX_BYTES = 1024 * 1024
+CAMERA_STALE_S = 3.0
+_camera_latest = {}
+
+
+@router.put("/{mission_id}/live/camera", status_code=status.HTTP_204_NO_CONTENT,
+            summary="[송신 측] 카메라 화면 최신 1장 (JPEG 본문)",
+            description="앱 카메라 탭의 실시간 화면용. 최신 1장만 메모리에 두고 저장하지 않습니다.")
+async def put_live_camera(mission_id: int, request: Request, device: Device = Depends(verify_edge_device),
+                          db: Session = Depends(get_db)):
+    _device_mission(db, mission_id, device)
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > CAMERA_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="카메라 화면이 너무 큽니다.")
+    if body[:3] != b"\xff\xd8\xff":
+        raise HTTPException(status_code=422, detail="JPEG 이미지가 아닙니다.")
+    seq = _camera_latest.get(mission_id, (0,))[0] + 1
+    _camera_latest[mission_id] = (seq, time.monotonic(), bytes(body))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 # ============================================================ 앱 → 서버
+@router.get("/{mission_id}/live/camera", summary="[앱] 카메라 화면 최신 1장",
+            description="JPEG. 새 화면이 없으면 204 (X-Camera-Live: 1 = 촬영 중이나 after 이후 새 화면 없음, 0 = 촬영 중 아님).")
+def get_live_camera(mission_id: int, after: int = Query(0, ge=0), officer: User = Depends(get_current_officer),
+                    db: Session = Depends(get_db)):
+    _mission(db, mission_id)
+    seq, at, jpeg = _camera_latest.get(mission_id, (0, None, b""))
+    live = at is not None and time.monotonic() - at <= CAMERA_STALE_S
+    headers = {"X-Camera-Seq": str(seq), "X-Camera-Live": "1" if live else "0", "Cache-Control": "no-store"}
+    if not live or seq == after:
+        return Response(status_code=status.HTTP_204_NO_CONTENT, headers=headers)
+    return Response(content=jpeg, media_type="image/jpeg", headers=headers)
+
+
 @router.put("/{mission_id}/live/building", summary="[앱] 작전 대상 건물 외곽선·층수 등록",
             description="앱이 외부 지도 API(VWorld, OSM 등)에서 고른 건물의 위에서 본 외곽선(위경도)과 층수를 저장합니다.")
 async def put_building(mission_id: int, req: BuildingOutlineIn, db: Session = Depends(get_db),
