@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 17(API 37)+: 사설 IP(Wi-Fi 서버, 에뮬레이터 10.0.2.2) 접속에 필요. 실행 중에 요청 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- 현장 설정: 건물 외곽선 화면을 지휘관의 현재 위치(GPS)로 가운데 맞춤 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
         android:allowBackup="true"
@@ -32,6 +38,13 @@
             android:name=".MainActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
+
+        <!-- 3. 현장 설정 (건물 외곽선·층수 / 진입점·방향·층) — OpenStreetMap 위 -->
+        <activity
+            android:name=".SiteSetupActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
 
     </application>
 

@@ -342,5 +342,7 @@ public class SpatialMapModels {
         public List<RadarPointRecord> radarPoints = new ArrayList<>();
         public List<GemmaAssessment> assessments = new ArrayList<>();
         public List<DetectionEventRecord> detectionEvents = new ArrayList<>();
+        /** 서버 건물 외곽선 (layoutPreset SERVER_OUTLINE): 건물 평면도 좌표 {east m, north m} */
+        public List<float[]> outlineEN = new ArrayList<>();
     }
 }

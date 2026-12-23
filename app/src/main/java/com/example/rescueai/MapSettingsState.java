@@ -16,6 +16,32 @@ public class MapSettingsState {
         void onSettingsChanged(MapSettingsState state);
     }
 
+    // 필터 값 (설정 화면 칩)
+    public static final String RISK_ALL = "ALL";
+    public static final String RISK_CRITICAL = "CRITICAL";   // 긴급만
+    public static final String RISK_WARNING = "WARNING";     // 주의만
+    public static final String TYPE_ALL = "ALL";
+    public static final String TYPE_PERSON = "PERSON";
+    public static final String TYPE_FIRE = "FIRE";
+    public static final String TYPE_OBSTACLE = "OBSTACLE";
+    public static final String TIME_LATEST = "LATEST";       // 같은 자리·같은 종류는 가장 최근 것만
+    public static final String TIME_ALL = "ALL";             // 관측 기록 전체
+
+    /** 위험도 필터 (서버 hazard_level: CRITICAL / WARNING) */
+    public static boolean matchesRisk(String filter, String hazardLevel) {
+        if (filter == null || RISK_ALL.equals(filter)) return true;
+        return filter.equalsIgnoreCase(hazardLevel);
+    }
+
+    /** 물체 종류 필터 (서버 poi_type) */
+    public static boolean matchesType(String filter, String poiType) {
+        if (filter == null || TYPE_ALL.equals(filter)) return true;
+        if (TYPE_PERSON.equals(filter)) return "PERSON_RESCUE".equals(poiType);
+        if (TYPE_FIRE.equals(filter)) return "FIRE_HOTSPOT".equals(poiType);
+        if (TYPE_OBSTACLE.equals(filter)) return "OBSTACLE_HAZARD".equals(poiType);
+        return true;
+    }
+
     private static final String PREFS_NAME = "rescue_map_settings";
     private static final String KEY_RESCUE_TARGET = "show_rescue_target";
     private static final String KEY_HIGH_TEMP = "show_high_temp";
@@ -68,6 +94,11 @@ public class MapSettingsState {
         riskFilter = prefs.getString(KEY_RISK_FILTER, "ALL");
         objectTypeFilter = prefs.getString(KEY_OBJECT_TYPE_FILTER, "ALL");
         timeFilter = prefs.getString(KEY_TIME_FILTER, "LATEST");
+        // 예전 값(EMERGENCY, HIGH_OR_ABOVE 등)이 남아 있으면 전체로
+        if (!RISK_CRITICAL.equals(riskFilter) && !RISK_WARNING.equals(riskFilter)) riskFilter = RISK_ALL;
+        if (!TYPE_PERSON.equals(objectTypeFilter) && !TYPE_FIRE.equals(objectTypeFilter)
+                && !TYPE_OBSTACLE.equals(objectTypeFilter)) objectTypeFilter = TYPE_ALL;
+        if (!TIME_ALL.equals(timeFilter)) timeFilter = TIME_LATEST;
 
         showObjectId = prefs.getBoolean(KEY_OBJECT_ID, true);
         showDistance = prefs.getBoolean(KEY_DISTANCE, true);
@@ -168,14 +199,13 @@ public class MapSettingsState {
                 break;
         }
         if (type != SpatialNode.NodeType.CAMERA_POS && type != SpatialNode.NodeType.DOOR_EXIT) {
-            if ("EMERGENCY".equals(riskFilter) && riskLevel != SpatialNode.RiskLevel.EMERGENCY) {
-                return false;
-            }
-            if ("HIGH_OR_ABOVE".equals(riskFilter)
-                    && riskLevel != SpatialNode.RiskLevel.EMERGENCY
-                    && riskLevel != SpatialNode.RiskLevel.HIGH) {
-                return false;
-            }
+            String hz = riskLevel == SpatialNode.RiskLevel.EMERGENCY ? "CRITICAL"
+                    : riskLevel == SpatialNode.RiskLevel.HIGH ? "WARNING" : "NORMAL";
+            if (!matchesRisk(riskFilter, hz)) return false;
+            String poi = type == SpatialNode.NodeType.RESCUE_TARGET ? "PERSON_RESCUE"
+                    : type == SpatialNode.NodeType.HIGH_TEMP_ZONE ? "FIRE_HOTSPOT"
+                    : type == SpatialNode.NodeType.OBSTACLE_WARN ? "OBSTACLE_HAZARD" : null;
+            if (poi != null && !matchesType(objectTypeFilter, poi)) return false;
         }
         return true;
     }

@@ -1,5 +1,7 @@
 package com.example.rescueai;
 
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -34,7 +36,9 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvTabCamera;
     private TextView tvTabSettings;
 
-    private boolean pendingOpenEntrySetup = false;
+    public static final String SETUP_BUILDING = "building";
+    public static final String SETUP_ENTRY = "entry";
+    private String pendingSetup = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,6 +55,8 @@ public class MainActivity extends AppCompatActivity {
         }
 
         settingsState.attachContext(this);
+        MissionWebSocketClient.loadBaseUrl(this);
+        requestLocalNetworkIfNeeded();
         mapRepository = new RescueMapRepository(this);
         mapRepository.ensureSeeded();
 
@@ -103,18 +109,32 @@ public class MainActivity extends AppCompatActivity {
         transaction.commit();
     }
 
+    /** Android 17+: 같은 Wi-Fi의 서버(사설 IP)에 붙으려면 근거리 네트워크 권한이 필요 */
+    private void requestLocalNetworkIfNeeded() {
+        final String permission = "android.permission.ACCESS_LOCAL_NETWORK";
+        if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{permission}, 37);
+        }
+    }
+
     /**
-     * 설정 화면 등에서 호출: 지도 탭으로 이동하면서 진입지점·방향 설정 모드를 즉시 연다.
+     * 설정 화면에서 호출: 지도 탭으로 가서 현장 설정(SiteSetupActivity)을 연다.
+     * 지도가 서버 자료(건물·세션)를 받은 뒤에 열어야 하므로 지도 쪽이 꺼내 간다.
      */
-    public void openMapEntrySetup() {
-        pendingOpenEntrySetup = true;
+    public void openMapSetup(String which) {
+        pendingSetup = which;
         switchTab(0);
     }
 
-    public boolean consumePendingOpenEntrySetup() {
-        boolean val = pendingOpenEntrySetup;
-        pendingOpenEntrySetup = false;
-        return val;
+    /** 진입지점 설정 (이전 호출 이름 유지) */
+    public void openMapEntrySetup() {
+        openMapSetup(SETUP_ENTRY);
+    }
+
+    public String consumePendingSetup() {
+        String v = pendingSetup;
+        pendingSetup = null;
+        return v;
     }
 
     private void resetTabStyles() {

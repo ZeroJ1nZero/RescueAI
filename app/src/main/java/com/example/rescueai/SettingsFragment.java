@@ -1,11 +1,15 @@
 package com.example.rescueai;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -14,13 +18,12 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.fragment.app.Fragment;
 
-import java.util.Locale;
 
 /**
  * [관제 계층 - Layer 03] 설정 프래그먼트
- * - 현장지휘관 건물 · 진입지점 · 방향 설정 진입점 및 요약 표시
- * - 지도 레이어 / 표시 옵션 on/off 즉시 저장 및 공간지도 반영
- * - 로컬 SQLite DB 모의 데이터 초기화 및 Gemma 세션 전환
+ * - 현장지휘관 건물 · 진입지점 · 방향 설정 진입점(서버 SiteSetupActivity) 및 요약 표시
+ * - 지도 레이어 / 필터 / 표시 옵션 13개 항목 즉시 저장 및 공간지도 반영
+ * - 서버 주소 설정
  */
 public class SettingsFragment extends Fragment {
 
@@ -40,8 +43,11 @@ public class SettingsFragment extends Fragment {
     private TextView tvEntrySummary;
     private TextView tvDbStats;
 
+    private RadioGroup rgRisk;
+    private RadioGroup rgType;
+    private RadioGroup rgTime;
+
     private MapSettingsState settings;
-    private RescueMapRepository mapRepository;
     private boolean isSyncingUi = false;
 
     @Nullable
@@ -58,11 +64,9 @@ public class SettingsFragment extends Fragment {
         if (getActivity() instanceof MainActivity) {
             MainActivity activity = (MainActivity) getActivity();
             settings = activity.getSettingsState();
-            mapRepository = activity.getMapRepository();
         } else {
             settings = new MapSettingsState();
             settings.attachContext(requireContext());
-            mapRepository = new RescueMapRepository(requireContext());
         }
 
         ImageButton btnBack = view.findViewById(R.id.btn_settings_back);
@@ -78,17 +82,14 @@ public class SettingsFragment extends Fragment {
 
         Button btnOpenBuildingSetup = view.findViewById(R.id.btn_open_building_setup);
         Button btnOpenEntrySetup = view.findViewById(R.id.btn_open_entry_setup);
-        btnOpenBuildingSetup.setOnClickListener(v ->
-                BuildingSetupDialog.show(requireContext(), mapRepository, openEntryMode -> {
-                    refreshCommanderSummary();
-                    if (openEntryMode && getActivity() instanceof MainActivity) {
-                        ((MainActivity) getActivity()).openMapEntrySetup();
-                    }
-                })
-        );
+        btnOpenBuildingSetup.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openMapSetup(MainActivity.SETUP_BUILDING);
+            }
+        });
         btnOpenEntrySetup.setOnClickListener(v -> {
             if (getActivity() instanceof MainActivity) {
-                ((MainActivity) getActivity()).openMapEntrySetup();
+                ((MainActivity) getActivity()).openMapSetup(MainActivity.SETUP_ENTRY);
             }
         });
 
@@ -104,7 +105,27 @@ public class SettingsFragment extends Fragment {
         swMovementRoute = view.findViewById(R.id.sw_movement_route);
         swObservedTime = view.findViewById(R.id.sw_observed_time);
 
+        rgRisk = view.findViewById(R.id.rg_risk);
+        rgType = view.findViewById(R.id.rg_type);
+        rgTime = view.findViewById(R.id.rg_time);
+
         syncUiFromState();
+
+        rgRisk.setOnCheckedChangeListener((g, id) -> {
+            if (isSyncingUi) return;
+            settings.setRiskFilter(id == R.id.rb_risk_critical ? MapSettingsState.RISK_CRITICAL
+                    : id == R.id.rb_risk_warning ? MapSettingsState.RISK_WARNING : MapSettingsState.RISK_ALL);
+        });
+        rgType.setOnCheckedChangeListener((g, id) -> {
+            if (isSyncingUi) return;
+            settings.setObjectTypeFilter(id == R.id.rb_type_person ? MapSettingsState.TYPE_PERSON
+                    : id == R.id.rb_type_fire ? MapSettingsState.TYPE_FIRE
+                    : id == R.id.rb_type_obstacle ? MapSettingsState.TYPE_OBSTACLE : MapSettingsState.TYPE_ALL);
+        });
+        rgTime.setOnCheckedChangeListener((g, id) -> {
+            if (isSyncingUi) return;
+            settings.setTimeFilter(id == R.id.rb_time_all ? MapSettingsState.TIME_ALL : MapSettingsState.TIME_LATEST);
+        });
 
         swRescueTarget.setOnCheckedChangeListener((b, checked) -> {
             if (!isSyncingUi) settings.setShowRescueTarget(checked);
@@ -153,23 +174,13 @@ public class SettingsFragment extends Fragment {
             Toast.makeText(getContext(), "기본값으로 복원되었습니다.", Toast.LENGTH_SHORT).show();
         });
 
-        Button btnResetMockDb = view.findViewById(R.id.btn_reset_mock_db);
-        Button btnImportGemma = view.findViewById(R.id.btn_import_gemma_session);
-
-        btnResetMockDb.setOnClickListener(v -> {
-            mapRepository.resetToMockDatabase();
-            refreshCommanderSummary();
-            Toast.makeText(getContext(), "모의 공간지도 데이터를 SQLite DB에 다시 저장했습니다.", Toast.LENGTH_SHORT).show();
-        });
-
-        btnImportGemma.setOnClickListener(v -> {
-            int importedId = mapRepository.buildAndActivateSnapshotSpatialMap(true);
-            refreshCommanderSummary();
-            if (importedId > 0) {
-                Toast.makeText(getContext(), "82장 스냅샷 기반 공간지도를 DB에 생성하고 활성화했습니다.", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(getContext(), "스냅샷 공간지도 생성에 실패했습니다.", Toast.LENGTH_SHORT).show();
-            }
+        EditText etServer = view.findViewById(R.id.et_server_url);
+        etServer.setText(MissionWebSocketClient.getBaseUrl());
+        view.findViewById(R.id.btn_server_apply).setOnClickListener(v -> {
+            MissionWebSocketClient.saveBaseUrl(requireContext(), etServer.getText().toString());
+            MissionWebSocketClient.setJwtToken("");  // 새 서버에 다시 로그인
+            etServer.setText(MissionWebSocketClient.getBaseUrl());
+            Toast.makeText(getContext(), "서버 주소를 저장했습니다. 지도 탭에서 다시 연결합니다.", Toast.LENGTH_SHORT).show();
         });
 
         refreshCommanderSummary();
@@ -182,32 +193,13 @@ public class SettingsFragment extends Fragment {
         refreshCommanderSummary();
     }
 
+    /** 지도 탭이 서버에서 받은 내용을 저장해 둔 요약 (MapFragment.saveSummaryForSettings) */
     private void refreshCommanderSummary() {
-        if (mapRepository == null) return;
-        SpatialMapModels.SpatialMapSnapshot snapshot = mapRepository.loadActiveSpatialMapSnapshot();
-        if (snapshot.building != null && snapshot.floorPlan != null) {
-            tvBuildingSummary.setText(String.format(Locale.KOREA,
-                    "건물: %s · %dF (%.1fm × %.1fm)",
-                    snapshot.building.name,
-                    snapshot.floorPlan.floor,
-                    snapshot.floorPlan.widthMeter,
-                    snapshot.floorPlan.heightMeter));
-        }
-        if (snapshot.alignment != null) {
-            tvEntrySummary.setText(String.format(Locale.KOREA,
-                    "진입지점: X %.1fm / Y %.1fm   |   진입방향: %.0f° %s",
-                    snapshot.alignment.offsetEastM,
-                    snapshot.alignment.offsetNorthM,
-                    snapshot.alignment.entryHeadingDeg,
-                    CoordinateTransform.headingToKoreanLabel(snapshot.alignment.entryHeadingDeg)));
-        }
-        String sessionKey = snapshot.session != null ? snapshot.session.sessionKey : "-";
-        tvDbStats.setText(String.format(Locale.KOREA,
-                "세션: %s\nDB 저장 현황: 경로 %d점 · 레이더 %d점 · AI 탐지 %d건",
-                sessionKey,
-                snapshot.trajectory.size(),
-                snapshot.radarPoints.size(),
-                snapshot.assessments.size()));
+        if (getContext() == null) return;
+        SharedPreferences p = requireContext().getSharedPreferences("rescue_map_server", Context.MODE_PRIVATE);
+        tvBuildingSummary.setText(p.getString("sum_building", "건물: 지도 탭에서 서버 자료를 받으면 표시됩니다"));
+        tvEntrySummary.setText(p.getString("sum_entry", "진입지점: -"));
+        tvDbStats.setText(p.getString("sum_server", "서버: " + MissionWebSocketClient.getBaseUrl()));
     }
 
     private void syncUiFromState() {
@@ -224,6 +216,15 @@ public class SettingsFragment extends Fragment {
         swDistance.setChecked(settings.isShowDistance());
         swMovementRoute.setChecked(settings.isShowMovementRoute());
         swObservedTime.setChecked(settings.isShowObservedTime());
+
+        String risk = settings.getRiskFilter();
+        rgRisk.check(MapSettingsState.RISK_CRITICAL.equals(risk) ? R.id.rb_risk_critical
+                : MapSettingsState.RISK_WARNING.equals(risk) ? R.id.rb_risk_warning : R.id.rb_risk_all);
+        String type = settings.getObjectTypeFilter();
+        rgType.check(MapSettingsState.TYPE_PERSON.equals(type) ? R.id.rb_type_person
+                : MapSettingsState.TYPE_FIRE.equals(type) ? R.id.rb_type_fire
+                : MapSettingsState.TYPE_OBSTACLE.equals(type) ? R.id.rb_type_obstacle : R.id.rb_type_all);
+        rgTime.check(MapSettingsState.TIME_ALL.equals(settings.getTimeFilter()) ? R.id.rb_time_all : R.id.rb_time_latest);
         isSyncingUi = false;
     }
 }
