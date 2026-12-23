@@ -756,6 +756,7 @@ public static class DetectedObject {
 | :--- | :--- |
 | 경로 (`LIVE_POSE`) | 카메라 → 앱 1초 미만 (0.2초 묶음 + 방송) |
 | Gemma 마커 (`AI_MARKER_ALERT`) | 스냅샷 → 앱 4~6초 (RTX 5060 Laptop, gemma3:4b 상주 시) |
+| 레이더 마커 (`AI_MARKER_ALERT`, `source: "radar"`) | 서버 수신 → 방송 약 20 ms (같은 PC 모의 실행). 송신 측은 감지 즉시 보냄 (10.8) |
 
 점군은 실시간으로 보내지 않습니다.
 
@@ -863,7 +864,7 @@ public static class DetectedObject {
 | `ALIGNMENT_UPDATED` | 정렬 저장 | `GET /live?session_id=` 다시 받기 |
 | `FLOOR_CHANGED` | 층 전환 저장 | 현재 층 레이어 바꾸기 |
 | `FLOOR_CHANGE_SUSPECTED` | 높이가 2 m 이상 바뀜 (5점 연속) | "층이 바뀐 것 같습니다" 확인 팝업 → 무전 확인 → 10.4.3 |
-| `AI_MARKER_ALERT` | Gemma 경보 (6.2 형식 + 아래 필드) | `floor` 레이어의 `geo`에 마커 |
+| `AI_MARKER_ALERT` | Gemma 경보 / 레이더 감지 (6.2 형식 + 아래 필드) | `floor` 레이어의 `geo`에 마커. `source`가 `radar`면 "레이더 감지" 마커로 따로 그림 (10.8) |
 | `BUILDING_UPDATED` | 외곽선 등록 | 외곽선 다시 그리기 |
 | `LIVE_SESSION_ENDED` | PC가 녹화를 끝냄 | 세션 종료 표시 |
 
@@ -898,6 +899,7 @@ public static class DetectedObject {
 - 실시간 마커의 `coord`는 **세션 좌표(m)** 입니다(SSD 가져오기 마커의 `coord`는 픽셀 — 9.8). 앱은 `geo`를 쓰세요.
 - `map_position.source`: `object_depth`(물체 상자 안 깊이로 계산한 물체 표면 위치) / `camera_position`(깊이가 없어 대원 위치로 대신). 스냅샷 때 위치 추정이 끊겨 있었으면 `map_position`·`geo`가 null → 목록에만 표시.
 - 스냅샷은 `http://<서버>:8000` + `snapshot_url`.
+- `source`: `gemma`(사진 분석, 기본) / `radar`(레이더 움직임 감지, 10.8). `/map-state`의 `active_markers`와 `GET /live`의 `markers`에도 같은 필드가 있습니다.
 
 ### 10.6 [송신 측 → 서버] 실시간 송신 규격 (PC·나중에 보드)
 
@@ -908,6 +910,7 @@ public static class DetectedObject {
 | `POST /missions/{id}/live/sessions` | `{session_key, pose_backend, session_start_ms, info}` | `session_key` = 임베디드 세션 폴더 이름. 같은 키면 기존 세션 반환 |
 | `POST .../sessions/{sid}/poses` | `{poses: [{time_us, timestamp, status, reason, submap_id, position[3], yaw_rad}]}` (최대 500) | `status=tracked`면 `submap_id`·`position`·`yaw_rad` 필수 |
 | `POST .../sessions/{sid}/frames` | `{frame_index, time_us, timestamp, jpeg, pose, points, points_stride}` | 202. 원본 먼저 저장(Save-First) 후 Gemma |
+| `POST .../sessions/{sid}/radar` | `{detections: [{time_us, timestamp, position[3], position_frame, submap_id, ...}]}` (최대 50) | 레이더 움직임 감지 (10.8) |
 | `POST .../sessions/{sid}/end` | `{}` | |
 
 - `pose`: `{submap_id, T_map_from_depth(4×4)}` 또는 null. `yaw_rad` = 깊이 카메라 광축(+Z)의 지도 XY 방향(+X에서 반시계 +).
@@ -929,3 +932,50 @@ python app/scripts/simulate_live_session.py --server http://127.0.0.1:8000 --mis
 python app/scripts/replay_session_live.py <pc-sessions/세션>/session.h5 --mission 1 --floor-at 15:2
 ```
 안드로이드 `app/` 지도 화면(`MapFragment`)은 작전 1을 열고, 층별 캐시로 이 장의 흐름을 따릅니다. Android 17(API 37)부터는 사설 IP 서버 접속에 `ACCESS_LOCAL_NETWORK` 권한이 필요합니다(앱이 실행 중에 요청). 실제 카메라는 `edge/fire_vision/README.md`의 "실시간 공간지도 (PC)"를 보세요.
+
+### 10.8 레이더 감지 마커 (시연)
+
+> 2026-12-21 추가. 의도 문서: [`docs/intent/레이더_실시간_마커_시연.md`](intent/레이더_실시간_마커_시연.md). 연기로 카메라·Gemma가 사람을 못 찾을 때 레이더(TI IWR6843LEVM)로 찾은 움직임을 지도에 띄웁니다. 움직임이 있으면 사람 후보로 봅니다 (사람·물체 구분, 움직이지 않는 사람, 호흡 감지는 하지 않음).
+
+```text
+[IWR6843LEVM] ─USB(CLI+데이터)─▶ [Jetson: fire-vision spatial serve --config configs/spatial-jetson-radar-demo.json]
+   움직이는 점만 (clutterRemoval)     최근 0.35초 안의 점 무리(3점·2프레임 이상) → 최근 카메라 자세로 세션 좌표(m)
+                                     → POST .../radar (감지 즉시, 최대 초당 4건, 스냅샷보다 먼저)
+                                   [서버] Save-First → 가까운(1 m)·이어지는(3초) 감지는 한 마커로 갱신 → AI_MARKER_ALERT(source=radar)
+                                   [앱] 레이더 알림이면 0.1초 뒤 다시 조회 → 보라색 "RD-01" 마커 + 카드 선택 + "📡 레이더 감지" 알림
+```
+
+송신 본문 (`detections[]` 한 건):
+
+| 필드 | 뜻 |
+| :--- | :--- |
+| `time_us`, `timestamp` | 세션 시작 기준 µs, Unix ms |
+| `position` | `[x, y, z]` m. 움직이는 점 무리 중심을 최근 **추적된** 카메라 자세로 옮긴 값 |
+| `position_frame` | `session`(세션 좌표, `submap_id` 필수) / `device`(아직 위치 추정이 없어 장치 기준, `submap_id` null) |
+| `pose_age_ms` | 사용한 카메라 자세가 감지보다 얼마나 오래됐는지 (연기로 위치 추정이 끊기면 커짐) |
+| `position_radar`, `range_m`, `azimuth_deg`, `elevation_deg` | 레이더 기준 위치 (x 오른쪽·y 앞·z 위), 거리, 방위(+ 오른쪽), 고각 |
+| `num_points`, `num_frames`, `doppler_mps`, `snr_db`, `points` | 점 무리 크기·프레임 수·속도 중앙값·최대 SNR·점 (최대 64개, `[x, y, z, doppler, snr]`) |
+
+서버 처리:
+- 감지마다 `raw_telemetry_logs`(`source_format: rescueai-live-radar/1`, `is_processed=true`) + `live_radar_detections`에 먼저 저장합니다. 같은 `time_us` 이하 재전송은 건너뜁니다.
+- 직전 레이더 마커에서 `LIVE_RADAR_MERGE_M`(1 m) 안이고 `LIVE_RADAR_MERGE_S`(3초) 안에 이어진 감지는 **같은 마커**(`ai_assessments` 한 행)의 위치·시각·`hits`만 바꿉니다. 그보다 쉬었다가 다시 감지하면 새 마커입니다.
+- 마커: `analyzer: radar_live`, `hazard_level: WARNING`, `poi_type: PERSON_RESCUE`, `human_status: "움직임 감지 (레이더)"`, 스냅샷 없음. 새 마커는 바로, 같은 마커 갱신은 `LIVE_RADAR_NOTIFY_S`(1초)마다 방송합니다(`updated: true`).
+
+```json
+{ "type": "AI_MARKER_ALERT", "source": "radar", "updated": false, "mission_id": 1, "assessment_id": 649,
+  "timestamp": 1797837575000, "hazard_level": "WARNING", "poi_type": "PERSON_RESCUE",
+  "title": "[WARNING] 📡 레이더 감지",
+  "summary": "레이더가 움직임을 감지했습니다 (장치에서 1.5 m 정면, 감지 1회). 연기로 카메라가 가려져도 ...",
+  "coord": {"x": 1.5, "y": 0.6, "z": 0.1}, "snapshot_url": null, "detected_objects": [],
+  "live_session_id": 12, "floor": 1,
+  "map_position": {"x": 1.5, "y": 0.6, "z": 0.1, "submap_id": 0, "source": "radar", "range_m": 1.62},
+  "geo": {"lat": 37.56654, "lon": 126.97825},
+  "radar": {"hits": 1, "range_m": 1.62, "azimuth_deg": -21.8, "num_points": 5, "position_frame": "session", ...} }
+```
+- `map_position.source`: `radar` / `radar_device_frame`(장치 기준, `geo` null — 정렬 전 앱은 진입점 기준으로 그림).
+- 시연 장치는 움직이지 않으므로 `pose.backend: "static"`(항상 원점, 연기 속에서도 끊기지 않음)을 씁니다. Open3D를 쓰면 위치 추정이 끊긴 동안 마지막 추적 자세를 씁니다.
+
+시험 (레이더 없이, 서버 실행 중 — 앱을 켜 두면 마커가 뜨는 것을 볼 수 있음):
+```bash
+python app/scripts/simulate_radar_demo.py --server http://127.0.0.1:8000 --mission 1 --keep-session
+```
