@@ -1,0 +1,112 @@
+{
+  "_note": "Radar demo on the Jetson board (docs/intent/레이더_실시간_마커_시연.md): Orbbec Gemini 2 + TI IWR6843LEVM (mmWave SDK 3.5 Out-of-Box Demo) on a stand that does not move. pose.backend=static keeps the device at the session origin so radar markers stay placed when smoke blinds the depth camera. Set live.server_url to the server laptop's IP and check the radar ports (ls /dev/ttyUSB*: the lower number is usually the CLI / Enhanced port). Local storage on the board is a development opt-in (not field SSD evidence). Requires the [spatial,camera,radar] extras.",
+  "source": {
+    "kind": "orbbec",
+    "serial": null,
+    "expected_model": "Orbbec Gemini 2",
+    "color_width": 640,
+    "color_height": 480,
+    "depth_width": 640,
+    "depth_height": 400,
+    "fps": 10,
+    "imu": true,
+    "imu_queue_size": 2048,
+    "timeout_seconds": 5
+  },
+  "storage": {"save_raw": false, 
+    "path": "results/jetson-demo-sessions",
+    "mount_path": null,
+    "expected_uuid": null,
+    "min_free_bytes": 2147483648,
+    "allow_local": true,
+    "pc_development_capture": true
+  },
+  "queues": {
+    "raw": 600,
+    "ai": 4,
+    "result": 8,
+    "raw_timeout_s": 30
+  },
+  "sync": {
+    "tolerance_us": 70000
+  },
+  "hdf5": {
+    "compression": null,
+    "chunk_rows": 128
+  },
+  "detector": {
+    "backend": "disabled",
+    "model": null,
+    "input_size": [
+      320,
+      320
+    ],
+    "interval": 3,
+    "confidence": 0.4,
+    "classes": [],
+    "dynamic_classes": [
+      "person",
+      "car",
+      "bus",
+      "bicycle",
+      "motorcycle",
+      "dog",
+      "cat"
+    ],
+    "require_model": false
+  },
+  "pose": {
+    "backend": "static",
+    "max_gap_us": 2000000,
+    "min_depth_m": 0.1,
+    "max_depth_m": 6
+  },
+  "depth": {
+    "min_m": 0.1,
+    "max_m": 10,
+    "sample_stride": 8
+  },
+  "gpio": {
+    "backend": "none",
+    "button_pin": null,
+    "led_pin": null,
+    "mode": "BOARD",
+    "debounce_ms": 250
+  },
+  "live": {
+    "enabled": true,
+    "server_url": "http://REPLACE_WITH_SERVER_IP:8000",
+    "mission_id": 1,
+    "device_id": "EDGE-CAM-01",
+    "device_key_env": "RESCUE_EDGE_DEVICE_KEY",
+    "device_key": "rescue-edge-secret-key-01",
+    "pose_hz": 10,
+    "batch_interval_s": 0.2,
+    "frame_interval_s": 1.0,
+    "points_stride": 4,
+    "jpeg_quality": 85,
+    "camera_hz": 8,
+    "spool_dir": "/dev/shm/rescueai_spool",
+    "timeout_s": 3,
+    "retry_s": 2,
+    "pose_backlog": 3000
+  },
+  "radar": {
+    "enabled": true,
+    "cli_port": "/dev/ttyUSB0",
+    "data_port": "/dev/ttyUSB1",
+    "cfg": "radar/iwr6843_3d.cfg",
+    "offset_m": [
+      0.0,
+      0.0,
+      -0.05
+    ],
+    "min_range_m": 0.35,
+    "max_range_m": 6.0,
+    "window_s": 0.35,
+    "cluster_radius_m": 0.5,
+    "min_points": 3,
+    "min_frames": 2,
+    "emit_interval_s": 0.25
+  }
+}

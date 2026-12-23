@@ -111,48 +111,69 @@ class ReplaySource:
             self.close()
             raise
 
-    def _sample(self, stream, group, index):
-        g = self.file[group]
-        return Sample(stream,np.array(g['data'][index],copy=True),int(g['frame_id'][index]),
-                      int(g['sensor_timestamp'][index]),str(g.attrs['timestamp_unit']),
-                      str(g.attrs['clock']),int(g['host_monotonic_ns'][index]),
-                      int(g['time_us'][index]),float(g['depth_scale_m'][index]) if stream=='depth' else None)
+    def _streams(self):
+        """Per-sample metadata is small: load it once instead of ~6 HDF5 lookups per sample.
+        IMU payloads are small too; video payloads stay on disk and are read per frame."""
+        streams = {}
+        for stream in ('color','depth','accel','gyro'):
+            path = '/raw/'+('imu/' if stream in ('accel','gyro') else '')+stream
+            if path not in self.file or 'data' not in self.file[path] or len(self.file[path]['data']) == 0:
+                continue  # stream absent or never written (e.g. IMU off): no clock attributes to read
+            g = self.file[path]
+            imu = stream in ('accel','gyro')
+            streams[stream] = {
+                'data': g['data'][:] if imu else g['data'],
+                'frame_id': g['frame_id'][:], 'sensor_timestamp': g['sensor_timestamp'][:],
+                'host': g['host_monotonic_ns'][:], 'time_us': g['time_us'][:],
+                'depth_scale_m': g['depth_scale_m'][:] if stream=='depth' else None,
+                'unit': str(g.attrs['timestamp_unit']), 'clock': str(g.attrs['clock']),
+                'n': len(g['data'])}
+        return streams
+
+    @staticmethod
+    def _sample(stream, s, index):
+        return Sample(stream,np.array(s['data'][index],copy=True),int(s['frame_id'][index]),
+                      int(s['sensor_timestamp'][index]),s['unit'],s['clock'],int(s['host'][index]),
+                      int(s['time_us'][index]),float(s['depth_scale_m'][index]) if stream=='depth' else None)
 
     def captures(self, stop_event):
         # Order by preserved host receive time, not resettable device clock.
-        cursors = {}
-        for stream in ('color','depth','accel','gyro'):
-            path = '/raw/'+('imu/' if stream in ('accel','gyro') else '')+stream
-            if path in self.file and 'data' in self.file[path]:
-                cursors[stream] = [path,0,len(self.file[path]['data'])]
+        # Like the live Orbbec source, IMU samples ride with the next video frame (one capture per
+        # frame, not per IMU sample): per-sample captures made the recorder the replay bottleneck.
+        streams = self._streams()
+        cursors = {stream:0 for stream in streams}
         wall_start = time.monotonic()
         host_start = None
+        imu = []
         while not stop_event.is_set():
-            choices = [(int(self.file[p]['host_monotonic_ns'][i]),stream) for stream,(p,i,n) in cursors.items() if i<n]
+            choices = [(int(streams[stream]['host'][i]),stream) for stream,i in cursors.items() if i<streams[stream]['n']]
             if not choices:
-                return
+                break
             host,stream = min(choices)
             if host_start is None:
                 host_start = host
+            index = cursors[stream]
+            cursors[stream] += 1
+            sample = self._sample(stream,streams[stream],index)
+            if stream in ('accel','gyro'):
+                imu.append(sample)
+                continue
             if self.config.get('realtime',False):
-                delay = (host-host_start)/1e9-(time.monotonic()-wall_start)
+                delay = (host-host_start)/1e9/float(self.config.get('speed',1.0))-(time.monotonic()-wall_start)
                 if stop_event.wait(max(0,delay)):
                     return
-            path,index,_ = cursors[stream]
-            sample = self._sample(stream,path,index)
-            cursors[stream][1] += 1
-            capture = Capture()
-            if stream in ('accel','gyro'):
-                capture.imu.append(sample)
-            else:
-                setattr(capture,stream,sample)
-                if stream=='depth' and self.metadata['synthetic'] and '/raw/synthetic_poses' in self.file:
-                    poses = self.file['/raw/synthetic_poses']
-                    if index < len(poses):
-                        pose = np.array(poses[index],copy=True)
-                        if np.isfinite(pose).all():
-                            capture.synthetic_pose = pose
+            capture = Capture(imu=imu)
+            imu = []
+            setattr(capture,stream,sample)
+            if stream=='depth' and self.metadata['synthetic'] and '/raw/synthetic_poses' in self.file:
+                poses = self.file['/raw/synthetic_poses']
+                if index < len(poses):
+                    pose = np.array(poses[index],copy=True)
+                    if np.isfinite(pose).all():
+                        capture.synthetic_pose = pose
             yield capture
+        if imu and not stop_event.is_set():
+            yield Capture(imu=imu)
 
     def close(self):
         if self.file is not None:
@@ -404,7 +425,10 @@ class OrbbecSource:
             if time.monotonic()-last_video>timeout:
                 raise RuntimeError('Orbbec camera disconnected or video timeout')
             if color is not None or depth is not None or imu:
+                handed=time.monotonic()
                 yield Capture(color,depth,imu)
+                # Time blocked in the consumer (slow disk) is not camera silence.
+                last_video+=time.monotonic()-handed
         # Stop producers before draining all remaining raw IMU samples.
         self._stop_imu()
         imu=[]

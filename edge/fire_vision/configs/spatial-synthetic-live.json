@@ -1,0 +1,86 @@
+{
+  "source": {
+    "kind": "synthetic",
+    "width": 160,
+    "height": 120,
+    "fps": 15,
+    "frames": 450,
+    "depth_scale_m": 0.001,
+    "imu_hz": 100,
+    "realtime": true
+  },
+  "storage": {
+    "path": "../results/spatial-synthetic-live",
+    "mount_path": null,
+    "expected_uuid": null,
+    "min_free_bytes": 104857600,
+    "allow_local": true
+  },
+  "queues": {
+    "raw": 32,
+    "ai": 4,
+    "result": 8,
+    "raw_timeout_s": 2
+  },
+  "sync": {
+    "tolerance_us": 20000
+  },
+  "hdf5": {
+    "compression": "lzf",
+    "chunk_rows": 128
+  },
+  "detector": {
+    "backend": "synthetic",
+    "model": null,
+    "input_size": [
+      320,
+      320
+    ],
+    "interval": 1,
+    "confidence": 0.4,
+    "classes": [],
+    "dynamic_classes": [
+      "person",
+      "car",
+      "bus",
+      "bicycle",
+      "motorcycle",
+      "dog",
+      "cat"
+    ],
+    "require_model": false
+  },
+  "pose": {
+    "backend": "synthetic",
+    "max_gap_us": 2000000
+  },
+  "depth": {
+    "min_m": 0.1,
+    "max_m": 10,
+    "sample_stride": 8
+  },
+  "gpio": {
+    "backend": "none",
+    "button_pin": null,
+    "led_pin": null,
+    "mode": "BOARD",
+    "debounce_ms": 250
+  },
+  "_note": "Synthetic live-uplink check (no camera, no Open3D): fixture poses move +1 cm per frame. Not real data.",
+  "live": {
+    "enabled": true,
+    "server_url": "http://127.0.0.1:8000",
+    "mission_id": 1,
+    "device_id": "EDGE-CAM-01",
+    "device_key_env": "RESCUE_EDGE_DEVICE_KEY",
+    "device_key": "rescue-edge-secret-key-01",
+    "pose_hz": 10,
+    "batch_interval_s": 0.2,
+    "frame_interval_s": 1.0,
+    "points_stride": 2,
+    "jpeg_quality": 85,
+    "timeout_s": 3,
+    "retry_s": 2,
+    "pose_backlog": 3000
+  }
+}
