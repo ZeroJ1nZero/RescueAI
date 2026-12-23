@@ -204,7 +204,8 @@ public final class ServerSnapshotBuilder {
             if (latest && m.coord != null) {
                 boolean dup = false;
                 for (ApiModels.MapMarker k : kept) {
-                    if (k.coord != null && eq(k.poiType, m.poiType)
+                    // 레이더 마커와 Gemma 마커는 같은 자리여도 합치지 않음 (둘 다 보여야 함)
+                    if (k.coord != null && eq(k.poiType, m.poiType) && k.isRadar() == m.isRadar()
                             && Math.hypot(k.coord.x - m.coord.x, k.coord.y - m.coord.y) <= LATEST_MERGE_M) {
                         dup = true;
                         break;
@@ -269,7 +270,8 @@ public final class ServerSnapshotBuilder {
         g.coord.unit = "m (session)";
         g.snapshotUrl = m.snapshotUrl;
         g.snapshotFile = m.snapshotUrl;  // "/static/..." → 서버에서 받음 (ServerImageCache)
-        g.model = "gemma3:4b";
+        g.source = m.source;
+        g.model = m.isRadar() ? "TI IWR6843LEVM" : "gemma3:4b";
         if (m.detectedObjects != null) {
             g.detectedObjects = new ArrayList<>();
             for (LiveMapModels.DetectedObject o : m.detectedObjects) {

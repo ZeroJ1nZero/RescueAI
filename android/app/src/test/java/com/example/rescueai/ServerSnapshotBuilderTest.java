@@ -71,6 +71,25 @@ public class ServerSnapshotBuilderTest {
     }
 
     @Test
+    public void radarMarkerIsNotMergedWithGemmaMarkerAtSameSpot() {
+        ApiModels.MapMarker gemma = marker(1, "PERSON_RESCUE", "WARNING", 100, 1.5, 0);
+        ApiModels.MapMarker radar = marker(2, "PERSON_RESCUE", "WARNING", 200, 1.6, 0);
+        radar.source = ApiModels.MARKER_SOURCE_RADAR;
+        ApiModels.MapMarker radarLater = marker(3, "PERSON_RESCUE", "WARNING", 300, 1.5, 0.1);
+        radarLater.source = ApiModels.MARKER_SOURCE_RADAR;
+
+        List<ApiModels.MapMarker> shown = ServerSnapshotBuilder.applyFilters(
+                Arrays.asList(gemma, radar, radarLater), new MapSettingsState());
+        assertEquals(2, shown.size());                 // Gemma 1 + 가장 최근 레이더 1
+        assertEquals(1, shown.get(0).assessmentId);
+        assertEquals(3, shown.get(1).assessmentId);
+
+        GemmaAssessment g = ServerSnapshotBuilder.toAssessment(radarLater, "s");
+        assertTrue(g.isRadar());
+        assertEquals("TI IWR6843LEVM", g.model);
+    }
+
+    @Test
     public void buildPlacesOnlyMarkersOfSessionAndFloor() {
         LiveMapModels.LiveState live = new LiveMapModels.LiveState();
         LiveMapModels.LiveSession s = new LiveMapModels.LiveSession();

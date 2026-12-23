@@ -119,6 +119,24 @@ public class ApiModels {
         @SerializedName("live_session_id") public Integer liveSessionId;
         public Integer floor;
         @SerializedName("map_position") public MapPosition mapPosition;
+        /** 마커를 만든 센서: gemma(사진 분석, 기본) / radar(레이더 움직임 감지) */
+        public String source;
+        /** source=radar일 때만: 감지 횟수·거리 (GET /live, WebSocket) */
+        public RadarInfo radar;
+        /** GET /live: 고정 장치 세션에서 한동안 다시 보이지 않은 마커 ('최신만'에서 숨김) */
+        public boolean stale;
+
+        public boolean isRadar() { return MARKER_SOURCE_RADAR.equals(source); }
+    }
+
+    public static final String MARKER_SOURCE_RADAR = "radar";
+
+    public static class RadarInfo {
+        public Integer hits;
+        @SerializedName("range_m") public Double rangeM;
+        @SerializedName("azimuth_deg") public Double azimuthDeg;
+        @SerializedName("num_points") public Integer numPoints;
+        @SerializedName("last_timestamp") public Long lastTimestamp;
     }
 
     public static class MapPosition {

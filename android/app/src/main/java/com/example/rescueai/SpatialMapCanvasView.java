@@ -479,6 +479,7 @@ public class SpatialMapCanvasView extends View {
 
         // 4. AI 탐지 마커(ai_assessments) → SpatialNode 변환
         int rescueCount = 0;
+        int radarCount = 0;
         int fireCount = 0;
         int obstacleCount = 0;
         int totalAssessments = currentSnapshot.assessments != null ? currentSnapshot.assessments.size() : 0;
@@ -492,7 +493,12 @@ public class SpatialMapCanvasView extends View {
                 String shortId;
                 float radiusRatio;
 
-                if ("PERSON_RESCUE".equals(item.poiType)) {
+                if (item.isRadar()) {
+                    radarCount++;
+                    type = SpatialNode.NodeType.RESCUE_TARGET;  // 구조 대상 후보 (필터·경로 판단은 구조 대상과 같게)
+                    shortId = String.format(Locale.US, "RD-%02d", radarCount);
+                    radiusRatio = 0.065f;
+                } else if ("PERSON_RESCUE".equals(item.poiType)) {
                     rescueCount++;
                     type = SpatialNode.NodeType.RESCUE_TARGET;
                     shortId = String.format(Locale.US, "R-%02d", rescueCount);
@@ -540,12 +546,11 @@ public class SpatialMapCanvasView extends View {
                 float distFromCamM = CoordinateTransform.distanceMeters(
                         camEastM, camNorthM, bPos.eastM, bPos.northM);
 
+                // 온도는 센서 측정값이 있을 때만. 없으면 0 → 지도에 숫자를 그리지 않음
                 float tempC = 0f;
                 Float matchedTemp = tempByTimestamp.get(item.timestamp);
                 if (matchedTemp != null) {
                     tempC = matchedTemp;
-                } else if (type == SpatialNode.NodeType.HIGH_TEMP_ZONE) {
-                    tempC = "CRITICAL".equals(item.hazardLevel) ? 84.0f : 62.0f;
                 }
 
                 SpatialNode.RiskLevel risk;
@@ -563,6 +568,7 @@ public class SpatialMapCanvasView extends View {
 
                 String displayTitle = item.title != null && !item.title.trim().isEmpty()
                         ? item.title
+                        : item.isRadar() ? "레이더 감지"
                         : (type == SpatialNode.NodeType.RESCUE_TARGET ? "구조 대상"
                         : type == SpatialNode.NodeType.HIGH_TEMP_ZONE ? "고온 구역" : "장애물 · 경고");
 
@@ -591,7 +597,7 @@ public class SpatialMapCanvasView extends View {
                         imgW,
                         imgH,
                         item.detectedObjects
-                ));
+                ).setRadar(item.isRadar()));
             }
         }
 
@@ -1154,6 +1160,18 @@ public class SpatialMapCanvasView extends View {
                 nodePaint.setColor(Color.parseColor("#F97316"));
                 canvas.drawCircle(cx, cy, 20f, nodePaint);
                 canvas.drawCircle(cx, cy, 20f, nodeStrokePaint);
+            } else if (node.isRadar()) {
+                // 레이더 감지: 보라색 점 + 퍼지는 전파 고리 두 겹 (Gemma 구조 대상 빨간 점과 구분)
+                nodePaint.setStyle(Paint.Style.STROKE);
+                nodePaint.setStrokeWidth(4f);
+                nodePaint.setColor(Color.parseColor("#80A855F7"));
+                canvas.drawCircle(cx, cy, 42f, nodePaint);
+                nodePaint.setColor(Color.parseColor("#C0A855F7"));
+                canvas.drawCircle(cx, cy, 31f, nodePaint);
+                nodePaint.setStyle(Paint.Style.FILL);
+                nodePaint.setColor(Color.parseColor("#A855F7"));
+                canvas.drawCircle(cx, cy, 19f, nodePaint);
+                canvas.drawCircle(cx, cy, 19f, nodeStrokePaint);
             } else if (node.getType() == SpatialNode.NodeType.RESCUE_TARGET) {
                 nodePaint.setColor(Color.parseColor("#35EF4444"));
                 nodePaint.setStyle(Paint.Style.FILL);

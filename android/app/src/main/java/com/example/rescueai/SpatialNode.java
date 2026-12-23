@@ -49,6 +49,8 @@ public class SpatialNode {
     private final int imageWidth;
     private final int imageHeight;
     private final List<GemmaAssessment.DetectedObject> detectedObjects;
+    /** 레이더 움직임 감지 마커 (구조 대상 후보, Gemma 마커와 다르게 그림) */
+    private boolean radar;
 
     public SpatialNode(String id, String title, NodeType type, RiskLevel riskLevel,
                        float mapX, float mapY, float posXMeter, float posYMeter,
@@ -120,4 +122,6 @@ public class SpatialNode {
     public int getImageWidth() { return imageWidth; }
     public int getImageHeight() { return imageHeight; }
     public List<GemmaAssessment.DetectedObject> getDetectedObjects() { return detectedObjects; }
+    public boolean isRadar() { return radar; }
+    public SpatialNode setRadar(boolean radar) { this.radar = radar; return this; }
 }

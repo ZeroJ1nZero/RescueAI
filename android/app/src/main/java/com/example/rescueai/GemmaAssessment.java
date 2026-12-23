@@ -60,6 +60,11 @@ public class GemmaAssessment {
 
     public String model;
 
+    /** 마커를 만든 센서: gemma(사진 분석) / radar(레이더 움직임 감지) */
+    public String source;
+
+    public boolean isRadar() { return ApiModels.MARKER_SOURCE_RADAR.equals(source); }
+
     public static class Coord {
         public float x;
         public float y;

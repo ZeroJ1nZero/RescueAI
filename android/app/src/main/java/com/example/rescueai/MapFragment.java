@@ -58,6 +58,9 @@ public class MapFragment extends Fragment {
     private static final String PREFS = "rescue_map_server";
     private static final String KEY_MISSION = "mission_id";
     private static final long REFRESH_DEBOUNCE_MS = 700;
+    /** 레이더 감지는 시연 목표(감지 후 약 2초 안에 표시) 때문에 거의 바로 다시 조회 */
+    private static final long RADAR_REFRESH_MS = 100;
+    private static final int RADAR_COLOR = Color.parseColor("#A855F7");
     private static final long RETRY_MS = 3000;
 
     private SpatialMapCanvasView mapCanvasView;
@@ -94,6 +97,9 @@ public class MapFragment extends Fragment {
     private boolean focusedOnData;
     private String lastFocusKey;          // null = 세션의 현재 층
     private boolean refreshQueued;
+    private long refreshDueAt;
+    private Integer pendingRadarFocus;
+    private boolean refetchAfter;    // 새 레이더 마커: 다시 그린 뒤 선택해 카드에 띄움
     private boolean fetching;
     private String lastError;
 
@@ -262,7 +268,7 @@ public class MapFragment extends Fragment {
 
     private void fetchAll() {
         if (destroyed || missionId < 0) return;
-        if (fetching) { scheduleRefresh(); return; }
+        if (fetching) { refetchAfter = true; return; }  // 받는 중에 온 변경: 끝나자마자 한 번 더
         fetching = true;
         final int mid = missionId;
         final boolean[] done = new boolean[2];
@@ -287,6 +293,7 @@ public class MapFragment extends Fragment {
             if (mapState != null && mapState.title != null) missionTitle = mapState.title;
             lastError = null;
             rebuild();
+            if (refetchAfter) { refetchAfter = false; fetchAll(); }
         };
         api.getMapState(bearer(), mid).enqueue(new Callback<ApiModels.MapStateResponse>() {
             @Override
@@ -321,9 +328,34 @@ public class MapFragment extends Fragment {
     }
 
     private void scheduleRefresh() {
-        if (refreshQueued || destroyed) return;
+        scheduleRefresh(REFRESH_DEBOUNCE_MS);
+    }
+
+    /** 이미 예약된 조회가 더 늦으면 앞당긴다 (레이더 감지) */
+    private void scheduleRefresh(long delayMs) {
+        if (destroyed) return;
+        long due = android.os.SystemClock.uptimeMillis() + delayMs;
+        if (refreshQueued && refreshDueAt <= due) return;
+        main.removeCallbacks(refreshRunnable);
         refreshQueued = true;
-        main.postDelayed(refreshRunnable, REFRESH_DEBOUNCE_MS);
+        refreshDueAt = due;
+        main.postAtTime(refreshRunnable, due);
+    }
+
+    private void onRadarAlert(JsonObject e) {
+        boolean updated = e.has("updated") && !e.get("updated").isJsonNull() && e.get("updated").getAsBoolean();
+        if (!updated && e.has("assessment_id")) {
+            pendingRadarFocus = e.get("assessment_id").getAsInt();
+            String where = "";
+            if (e.has("radar") && e.get("radar").isJsonObject()) {
+                JsonObject r = e.getAsJsonObject("radar");
+                if (r.has("range_m") && !r.get("range_m").isJsonNull()) {
+                    where = String.format(Locale.KOREA, " · 장치에서 %.1f m", r.get("range_m").getAsDouble());
+                }
+            }
+            toast("📡 레이더 감지" + where);
+        }
+        scheduleRefresh(RADAR_REFRESH_MS);
     }
 
     // ------------------------------------------------------------------ WebSocket
@@ -341,6 +373,11 @@ public class MapFragment extends Fragment {
 
                     @Override
                     public void onEvent(String type, JsonObject e) {
+                        if ("AI_MARKER_ALERT".equals(type) && e.has("source") && !e.get("source").isJsonNull()
+                                && ApiModels.MARKER_SOURCE_RADAR.equals(e.get("source").getAsString())) {
+                            onRadarAlert(e);
+                            return;
+                        }
                         switch (type) {
                             case "AI_MARKER_ALERT":
                             case "ASSESSMENTS_IMPORTED":
@@ -400,6 +437,11 @@ public class MapFragment extends Fragment {
         saveSummaryForSettings();
         openPendingSetup();
 
+        if (pendingRadarFocus != null) {
+            int aid = pendingRadarFocus;
+            pendingRadarFocus = null;
+            if (mapCanvasView.selectNodeByAssessmentId(aid)) return;  // 리스너가 카드를 채움
+        }
         SpatialNode selected = mapCanvasView.getSelectedNode();
         if (selected != null && settings.shouldRenderNode(selected.getType(), selected.getRiskLevel())) {
             updateBottomDetailCard(selected);
@@ -456,12 +498,13 @@ public class MapFragment extends Fragment {
         for (SpatialNode node : mapCanvasView.getNodes()) {
             if (node.getType() == SpatialNode.NodeType.CAMERA_POS
                     || !settings.shouldRenderNode(node.getType(), node.getRiskLevel())) continue;
-            String shortType = node.getType() == SpatialNode.NodeType.RESCUE_TARGET ? "구조"
+            String shortType = node.isRadar() ? "📡 레이더"
+                    : node.getType() == SpatialNode.NodeType.RESCUE_TARGET ? "구조"
                     : node.getType() == SpatialNode.NodeType.HIGH_TEMP_ZONE ? "화점" : "장애물";
             TextView chip = new TextView(requireContext());
             chip.setText(settings.isShowObjectId() ? node.getId() + " " + shortType : shortType);
             chip.setTextSize(11f);
-            chip.setTextColor(Color.WHITE);
+            chip.setTextColor(node.isRadar() ? Color.parseColor("#E9D5FF") : Color.WHITE);
             chip.setPadding(22, 12, 22, 12);
             chip.setBackgroundResource(R.drawable.bg_card_surface);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -478,7 +521,10 @@ public class MapFragment extends Fragment {
         if (node == null || getContext() == null) return;
         lastDisplayedNode = node;
 
-        if (node.getType() == SpatialNode.NodeType.RESCUE_TARGET) {
+        if (node.isRadar()) {
+            badgeCardContainer.setBackgroundColor(RADAR_COLOR);
+            tvCardBadge.setText("RD");
+        } else if (node.getType() == SpatialNode.NodeType.RESCUE_TARGET) {
             badgeCardContainer.setBackgroundColor(requireContext().getColor(R.color.rescue_red));
             tvCardBadge.setText("R");
         } else if (node.getType() == SpatialNode.NodeType.HIGH_TEMP_ZONE) {
@@ -701,6 +747,8 @@ public class MapFragment extends Fragment {
         destroyed = true;
         main.removeCallbacksAndMessages(null);
         refreshQueued = false;
+        pendingRadarFocus = null;
+        refetchAfter = false;
         fetching = false;
         closeSocket();
     }
