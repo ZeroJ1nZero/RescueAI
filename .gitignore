@@ -6,3 +6,6 @@ Thumbs.db
 docs/*
 !docs/api_specification.md
 !docs/contracts/
+
+# Orbbec SDK 실행 로그 (장치 일련번호 포함)
+Log/
