@@ -58,6 +58,39 @@ class LiveFrameIn(BaseModel):
     points_stride: Optional[int] = Field(None, ge=1, le=32, description="points 격자 간격 (픽셀)")
 
 
+class LiveRadarDetectionIn(BaseModel):
+    """레이더 움직임 감지 한 건 (송신 측이 최근 카메라 자세로 세션 좌표에 놓은 값)"""
+    time_us: int = Field(..., ge=0, description="세션 시작 기준 마이크로초")
+    timestamp: int = Field(..., description="Unix ms")
+    position: List[float] = Field(..., min_length=3, max_length=3,
+                                  description="[x, y, z] m. session: submap 좌표 / device: 장치 기준 (X 앞·Y 왼쪽·Z 위)")
+    position_frame: Literal["session", "device"] = "session"
+    submap_id: Optional[int] = Field(None, ge=0, description="position_frame=session일 때 submap")
+    pose_age_ms: Optional[int] = Field(None, ge=0, description="사용한 카메라 자세가 감지보다 얼마나 오래됐는지")
+    position_radar: Optional[List[float]] = Field(None, min_length=3, max_length=3,
+                                                  description="레이더 기준 [x 오른쪽, y 앞, z 위] m")
+    range_m: Optional[float] = Field(None, ge=0, le=100)
+    azimuth_deg: Optional[float] = None
+    elevation_deg: Optional[float] = None
+    num_points: Optional[int] = Field(None, ge=0, le=10000)
+    num_frames: Optional[int] = Field(None, ge=0, le=1000)
+    doppler_mps: Optional[float] = None
+    snr_db: Optional[float] = None
+    points: Optional[List[List[float]]] = Field(None, max_length=64, description="[[x, y, z, doppler, snr], ...] 레이더 기준")
+
+    @model_validator(mode="after")
+    def _check(self):
+        if not all(abs(v) < 1e5 for v in self.position):
+            raise ValueError("position 값이 범위를 벗어났습니다")
+        if self.position_frame == "session" and self.submap_id is None:
+            raise ValueError("position_frame=session이면 submap_id가 필요합니다")
+        return self
+
+
+class LiveRadarBatch(BaseModel):
+    detections: List[LiveRadarDetectionIn] = Field(..., min_length=1, max_length=50)
+
+
 # ---------------------------------------------------------------- 앱(현장책임자) → 서버
 class BuildingOutlineIn(BaseModel):
     source: str = Field(..., max_length=32, description="vworld / osm / manual")

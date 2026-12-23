@@ -28,7 +28,9 @@ from app.schemas.telemetry import (
     MapAlertMarker,
 )
 from app.services.mission_manager import mission_manager
-from app.services.markers import marker_message as _marker_message, objects_of as _objects_of
+from app.services.markers import (
+    marker_message as _marker_message, marker_title as _marker_title, objects_of as _objects_of, source_of as _source_of,
+)
 
 router = APIRouter(prefix="/missions", tags=["출동 작전 세션 및 실시간 데이터"])
 
@@ -254,22 +256,20 @@ def get_mission_map_state(
     active_markers = []
     for item in ai_logs:
         if item.hazard_level in (HazardLevel.CRITICAL, HazardLevel.WARNING) or item.human_detected:
-            title_prefix = "🔥 화재 위험" if item.poi_type == POIType.FIRE_HOTSPOT else (
-                "🚨 구조 대상자 발견" if item.human_detected else "⚠️ 현장 위험 주의"
-            )
             active_markers.append(MapAlertMarker(
                 mission_id=mission_id,
                 assessment_id=item.assessment_id,
                 timestamp=item.timestamp,
                 hazard_level=item.hazard_level,
                 poi_type=item.poi_type or POIType.OBSTACLE_HAZARD,
-                title=f"[{item.hazard_level.value}] {title_prefix}",
+                title=_marker_title(item),
                 summary=item.situation_summary,
                 action_recommendation=item.action_recommendation,
                 coord=Coordinate3D(x=item.coord_x or 0.0, y=item.coord_y or 0.0, z=item.coord_z or 0.0),
                 snapshot_url=f"/static/{item.snapshot_path}" if item.snapshot_path else None,
                 frame_id=(item.assessment_json or {}).get("frame_id"),
-                detected_objects=_objects_of(item)
+                detected_objects=_objects_of(item),
+                source=_source_of(item),
             ))
 
     return MapMissionStateResponse(

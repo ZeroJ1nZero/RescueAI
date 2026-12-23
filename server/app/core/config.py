@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     LIVE_GEMMA_KEEP_ALIVE: str = "30m"          # 실시간 세션 중 Gemma 모델을 GPU에 상주시키는 시간 (Ollama keep_alive)
     LIVE_ANALYZE_MAX_AGE_S: float = 15.0        # 이보다 오래 기다린 실시간 스냅샷은 메우기로 넘김 (원본은 남음)
     LIVE_BACKFILL: bool = True                  # 실시간 대기가 없을 때 미분석 스냅샷을 새 것부터 분석 (통신 끊김 동안 쌓인 것 포함)
+    LIVE_RADAR_MERGE_M: float = 1.0              # 레이더 감지가 직전 레이더 마커에서 이 거리 안이면 같은 마커로 갱신
+    LIVE_RADAR_MERGE_S: float = 3.0              # ... 그리고 직전 감지에서 이 시간 안일 때 (그보다 쉬면 새 마커)
+    LIVE_RADAR_NOTIFY_S: float = 1.0             # 같은 레이더 마커 갱신을 앱에 다시 알리는 최소 간격 (새 마커는 즉시)
     LIVE_BACKFILL_WINDOW_S: float = 600.0       # 마지막 수신이 이 시간 안인 세션만 메우기 (예전 시험 세션까지 분석하지 않게)
 
     @property

@@ -5,6 +5,7 @@
   POST /missions/{id}/live/sessions                      세션 시작 (같은 session_key면 기존 세션)
   POST /missions/{id}/live/sessions/{sid}/poses          자세 묶음 → LIVE_POSE / TRACKING_STATE / FLOOR_CHANGE_SUSPECTED
   POST /missions/{id}/live/sessions/{sid}/frames         스냅샷 + 깊이 점 → Save-First → Gemma → AI_MARKER_ALERT
+  POST /missions/{id}/live/sessions/{sid}/radar          레이더 움직임 감지 → Save-First → 레이더 마커 → AI_MARKER_ALERT (source=radar)
   POST /missions/{id}/live/sessions/{sid}/end            세션 끝
 
 앱(현장책임자)  Bearer JWT (변경은 보안 2급 이상)
@@ -23,7 +24,7 @@ from app.api.deps import get_current_officer, require_clearance, verify_edge_dev
 from app.core.database import get_db
 from app.models.ai_assessment import AIAssessment
 from app.models.device import Device
-from app.models.live_map import LiveFrame, LiveSession, LiveTrajectoryPoint, MissionBuildingOutline
+from app.models.live_map import LiveFrame, LiveRadarDetection, LiveSession, LiveTrajectoryPoint, MissionBuildingOutline
 from app.models.mission import Mission, MissionStatus
 from app.models.user import User
 from app.schemas.live_map import (
@@ -32,6 +33,7 @@ from app.schemas.live_map import (
     FloorIn,
     LiveFrameIn,
     LivePoseBatch,
+    LiveRadarBatch,
     LiveSessionOpen,
 )
 from app.services import live_map as svc
@@ -135,6 +137,18 @@ async def post_live_frame(mission_id: int, sid: int, req: LiveFrameIn, device: D
             "analyzer": svc.live_analyzer.status()}
 
 
+@router.post("/{mission_id}/live/sessions/{sid}/radar", summary="[송신 측] 레이더 움직임 감지",
+             description="레이더가 움직이는 점 무리를 찾을 때마다 보냅니다 (최대 초당 4건). 원본을 먼저 저장하고, "
+                         "가까운 곳에서 이어지는 감지는 한 레이더 마커로 묶어 AI_MARKER_ALERT(source=radar)를 바로 방송합니다.")
+async def post_live_radar(mission_id: int, sid: int, req: LiveRadarBatch, device: Device = Depends(verify_edge_device),
+                          db: Session = Depends(get_db)):
+    s = _device_session(db, mission_id, sid, device)
+    messages, stats = svc.ingest_radar(db, s, [d.model_dump() for d in req.detections])
+    await _broadcast(mission_id, messages)
+    return {**stats, "broadcast": len(messages),
+            "connected_clients": len(mission_manager.active_connections.get(mission_id, []))}
+
+
 @router.post("/{mission_id}/live/sessions/{sid}/end", summary="[송신 측] 실시간 세션 끝")
 async def end_live_session(mission_id: int, sid: int, device: Device = Depends(verify_edge_device),
                            db: Session = Depends(get_db)):
@@ -228,14 +242,25 @@ def get_live_state(mission_id: int,
     markers = []
     rows = db.query(AIAssessment, LiveFrame).join(LiveFrame, LiveFrame.log_id == AIAssessment.raw_log_id).filter(
         LiveFrame.live_session_id.in_(sids or [-1])).order_by(AIAssessment.timestamp.asc()).all()
+    # 레이더 마커: 마커를 처음 만든 감지(raw_log_id)의 세션·층·submap
+    radar_rows = db.query(AIAssessment, LiveRadarDetection).join(
+        LiveRadarDetection, LiveRadarDetection.log_id == AIAssessment.raw_log_id).filter(
+        LiveRadarDetection.live_session_id.in_(sids or [-1])).all()
     for a, fr in rows:
         if not svc.is_alert(a) or (floor is not None and fr.floor != floor):
             continue
-        markers.append(svc.live_marker_message(a, aligns.get((fr.live_session_id, fr.submap_id)), fr.floor))
+        msg = svc.live_marker_message(a, aligns.get((fr.live_session_id, fr.submap_id)), fr.floor)
+        markers.append(msg)
+    for a, rd in radar_rows:
+        if (floor is not None and rd.floor != floor):
+            continue
+        markers.append(svc.live_marker_message(a, aligns.get((rd.live_session_id, rd.submap_id)), rd.floor))
+    markers.sort(key=lambda m: m["timestamp"])
 
     floors_with_data = sorted({p[0] for p in db.query(LiveTrajectoryPoint.floor).filter(
         LiveTrajectoryPoint.live_session_id.in_(sids or [-1])).distinct().all()} |
-                              {fr.floor for _, fr in rows} | {s.current_floor for s in sessions})
+                              {fr.floor for _, fr in rows} | {rd.floor for _, rd in radar_rows} |
+                              {s.current_floor for s in sessions})
     active = next((s for s in reversed(sessions) if s.status == "ACTIVE"), None)
     return {
         "mission_id": m.mission_id,

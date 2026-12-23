@@ -11,6 +11,7 @@ from app.models.ai_assessment import AIAssessment, HazardLevel, POIType
 from app.models.session_map import SessionMap, SessionTrajectoryPoint, SessionMapPoint, SessionMapAlignment
 from app.models.live_map import (
     MissionBuildingOutline, LiveSession, LiveTrajectoryPoint, LiveAlignment, LiveFloorEvent, LiveFrame,
+    LiveRadarDetection,
 )
 
 __all__ = [

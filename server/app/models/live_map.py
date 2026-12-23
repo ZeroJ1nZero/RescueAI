@@ -151,3 +151,34 @@ class LiveFrame(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
     __table_args__ = (Index("idx_live_frames_session_time", "live_session_id", "time_us"),)
+
+
+class LiveRadarDetection(Base):
+    """레이더(TI IWR6843) 움직임 감지 한 건 (raw_telemetry_logs 한 행에 붙는 위치 정보)
+
+    송신 측이 움직이는 점 무리를 최근 카메라 자세로 세션 원본 좌표(m)에 놓아 보낸다.
+    position_frame=device: 아직 위치 추정이 없어 장치 기준 좌표 (submap_id NULL).
+    가까운 곳에서 이어지는 감지는 같은 레이더 마커(ai_assessments 한 행)로 묶는다 (assessment_id).
+    """
+    __tablename__ = "live_radar_detections"
+
+    log_id: Mapped[int] = mapped_column(
+        ForeignKey("raw_telemetry_logs.log_id", ondelete="CASCADE"), primary_key=True)
+    live_session_id: Mapped[int] = mapped_column(
+        ForeignKey("live_sessions.live_session_id", ondelete="CASCADE"), nullable=False)
+    assessment_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("ai_assessments.assessment_id", ondelete="SET NULL"), nullable=True)
+    time_us: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    timestamp: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    floor: Mapped[int] = mapped_column(Integer, nullable=False)
+    submap_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    position_frame: Mapped[str] = mapped_column(String(16), nullable=False)   # session / device
+    x: Mapped[float] = mapped_column(Float, nullable=False)
+    y: Mapped[float] = mapped_column(Float, nullable=False)
+    z: Mapped[float] = mapped_column(Float, nullable=False)
+    range_m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    num_points: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (Index("idx_live_radar_session_time", "live_session_id", "time_us"),
+                      Index("idx_live_radar_assessment", "assessment_id"))

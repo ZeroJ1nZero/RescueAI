@@ -2,8 +2,10 @@
 실시간 공간지도 서비스 — 송신 측(PC/보드) 자료 받기, 외곽선 정렬, 층, 위치 추정 끊김, Gemma 마커 위치
 
   [송신 측] POST /live/sessions → /poses (경로, 수 Hz) → /frames (스냅샷 + 깊이 점, 약 1초) → /end
+            /radar (레이더 움직임 감지, 감지할 때마다 최대 초당 4건)
   [서버]    경로: 세션 원본 좌표 저장 → 정렬이 있으면 위경도로 바꿔 LIVE_POSE 방송
             스냅샷: Save-First 저장 → LiveAnalyzer가 최신 것부터 Gemma 분석 → screen_box 깊이로 마커 위치(m) → AI_MARKER_ALERT
+            레이더: Save-First 저장 → 가까운 곳에서 이어지는 감지는 한 마커로 묶음 → AI_MARKER_ALERT (source=radar, 즉시)
   [앱]      PUT /live/building, POST /live/sessions/{id}/alignment, POST /live/sessions/{id}/floor, GET /live
 
 좌표 (세션 원본 좌표): submap 원점 = 그 submap 위치 추정을 시작한 카메라 위치, X 앞·Y 왼쪽·Z 위, m.
@@ -38,6 +40,7 @@ from app.models.live_map import (
     LiveAlignment,
     LiveFloorEvent,
     LiveFrame,
+    LiveRadarDetection,
     LiveSession,
     LiveTrajectoryPoint,
     MissionBuildingOutline,
@@ -47,12 +50,13 @@ from app.models.raw_telemetry import RawTelemetryLog
 from app.schemas.telemetry import DetectedObjectItem, RawTelemetryIngest
 from app.services import fire_vision_importer as fvi
 from app.services.ai_assessor import ai_assessor
-from app.services.markers import marker_message
+from app.services.markers import RADAR_ANALYZER, marker_message
 from app.services.mission_manager import mission_manager
 
 log = logging.getLogger("live_map")
 
 SOURCE_FORMAT = "rescueai-live/1"
+RADAR_SOURCE_FORMAT = "rescueai-live-radar/1"
 SNAPSHOT_DIR = Path("static/snapshots")
 EARTH_RADIUS_M = 6378137.0
 TRACKED = "tracked"
@@ -167,6 +171,9 @@ class _Runtime:
     lost_announced: bool = False
     off_floor_count: int = 0
     last_time_us: Optional[int] = None   # 마지막으로 처리한 자세 시각 (송신 측 재전송 중복 거르기)
+    radar_last_time_us: Optional[int] = None  # 마지막으로 처리한 레이더 감지 시각 (재전송 중복 거르기)
+    radar_markers: List[Dict[str, Any]] = field(default_factory=list)  # 지금 묶고 있는 레이더 마커들 {assessment_id, timestamp, x, y, submap_id, frame, floor}
+    radar_notified: Dict[int, int] = field(default_factory=dict)  # assessment_id → 마지막으로 앱에 알린 감지 시각 (ms)
 
 
 _runtime: Dict[int, _Runtime] = {}
@@ -399,6 +406,129 @@ def ingest_frame(db: Session, s: LiveSession, frame_index: int, time_us: int, ti
     return raw, True
 
 
+# ----------------------------------------------------------------------------
+# 레이더 움직임 감지 → 레이더 마커
+# ----------------------------------------------------------------------------
+def _direction_ko(azimuth_deg: Optional[float]) -> str:
+    if azimuth_deg is None:
+        return ""
+    if abs(azimuth_deg) < 10:
+        return " 정면"
+    return f" {'오른쪽' if azimuth_deg > 0 else '왼쪽'} {abs(azimuth_deg):.0f}°"
+
+
+def _radar_summary(d: Dict[str, Any], hits: int) -> str:
+    rng = d.get("range_m")
+    where = f"장치에서 {rng:.1f} m{_direction_ko(d.get('azimuth_deg'))}" if rng is not None else "장치 앞"
+    return (f"레이더가 움직임을 감지했습니다 ({where}, 감지 {hits}회). "
+            "연기로 카메라가 가려져도 레이더는 움직이는 사람을 찾을 수 있습니다.")
+
+
+def _radar_map_position(d: Dict[str, Any]) -> Dict[str, Any]:
+    x, y, z = (round(float(v), 4) for v in d["position"])
+    device = d["position_frame"] == "device"
+    return {"x": x, "y": y, "z": z, "submap_id": None if device else d.get("submap_id"),
+            "source": "radar_device_frame" if device else "radar", "range_m": d.get("range_m")}
+
+
+def ingest_radar(db: Session, s: LiveSession, detections: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+    """Save-First 저장 + 레이더 마커 만들기/갱신. (방송할 메시지, 통계)
+
+    같은 세션에서 최근 레이더 마커와 가깝고(LIVE_RADAR_MERGE_M) 곧바로 이어지는(LIVE_RADAR_MERGE_S) 감지는
+    그 마커의 위치·시각만 바꿉니다 (손을 흔드는 동안 마커가 쌓이지 않게). 원본은 감지마다 남습니다.
+    """
+    rt = _rt(s.live_session_id)
+    if rt.radar_last_time_us is None:  # 서버 재시작 후
+        rt.radar_last_time_us = db.query(func.max(LiveRadarDetection.time_us)).filter(
+            LiveRadarDetection.live_session_id == s.live_session_id).scalar()
+    merge_ms = settings.LIVE_RADAR_MERGE_S * 1000.0
+    touched: Dict[int, Tuple[AIAssessment, bool]] = {}
+    stats = {"accepted": 0, "duplicates": 0, "new_markers": 0, "updated_markers": 0}
+    now = datetime.utcnow()
+
+    for d in sorted(detections, key=lambda q: q["time_us"]):
+        if rt.radar_last_time_us is not None and d["time_us"] <= rt.radar_last_time_us:
+            stats["duplicates"] += 1
+            continue
+        rt.radar_last_time_us = d["time_us"]
+        stats["accepted"] += 1
+        pos = _radar_map_position(d)
+        raw = RawTelemetryLog(mission_id=s.mission_id, device_id=s.device_id, timestamp=d["timestamp"],
+                              raw_payload={"source_format": RADAR_SOURCE_FORMAT, "session_key": s.session_key,
+                                           "live_session_id": s.live_session_id, "floor": s.current_floor, **d},
+                              snapshot_path=None, is_processed=True, processed_at=now)
+        db.add(raw)
+        db.flush()
+
+        # 여러 사람이 번갈아 감지돼도 각자의 마커를 갱신: 아직 이어지는 마커 중 가장 가까운 것
+        rt.radar_markers = [c for c in rt.radar_markers if d["timestamp"] - c["timestamp"] <= merge_ms]
+        near = [(math.hypot(pos["x"] - c["x"], pos["y"] - c["y"]), i) for i, c in enumerate(rt.radar_markers)
+                if c["floor"] == s.current_floor and c["frame"] == d["position_frame"]
+                and c["submap_id"] == pos["submap_id"]]
+        cur = min(near, default=None)
+        a: Optional[AIAssessment] = None
+        if cur is not None and cur[0] <= settings.LIVE_RADAR_MERGE_M:
+            a = db.get(AIAssessment, rt.radar_markers.pop(cur[1])["assessment_id"])
+        if a is None:
+            a = AIAssessment(
+                mission_id=s.mission_id, device_id=s.device_id, raw_log_id=raw.log_id, timestamp=d["timestamp"],
+                hazard_level=HazardLevel.WARNING, situation_summary=_radar_summary(d, 1), human_detected=True,
+                human_status="움직임 감지 (레이더)", poi_type=POIType.PERSON_RESCUE,
+                action_recommendation="레이더 감지 위치에 구조 대상자가 있는지 확인하세요. 움직임이 있으면 사람 후보로 표시합니다.",
+                coord_x=pos["x"], coord_y=pos["y"], coord_z=pos["z"], snapshot_path=None,
+                assessment_json={
+                    "analyzer": RADAR_ANALYZER, "sensor": "TI IWR6843LEVM (mmWave SDK 3.5 OOB)",
+                    "session_key": s.session_key, "live_session_id": s.live_session_id, "floor": s.current_floor,
+                    "map_position": pos, "hits": 1, "first_timestamp": d["timestamp"], "last_timestamp": d["timestamp"],
+                    "last_detection": {k: v for k, v in d.items() if k != "points"},
+                    "coord_meaning": (f"세션 원본 좌표 m (submap {pos['submap_id']}, X 앞·Y 왼쪽·Z 위)"
+                                      if d["position_frame"] == "session" else
+                                      "장치 기준 좌표 m (위치 추정 전, X 앞·Y 왼쪽·Z 위)"),
+                })
+            db.add(a)
+            db.flush()
+            db.add(DetectionEvent(mission_id=s.mission_id, device_id=s.device_id, timestamp=d["timestamp"],
+                                  event_type=EventType.PERSON, confidence=None, coord_x=pos["x"], coord_y=pos["y"],
+                                  coord_z=pos["z"], max_temperature=None, snapshot_path=None))
+            touched[a.assessment_id] = (a, True)
+            stats["new_markers"] += 1
+        else:
+            aj = dict(a.assessment_json or {})
+            hits = int(aj.get("hits", 1)) + 1
+            aj.update(hits=hits, last_timestamp=d["timestamp"], map_position=pos,
+                      last_detection={k: v for k, v in d.items() if k != "points"})
+            a.assessment_json = aj  # 새 dict로 바꿔야 JSON 열 변경이 저장됨
+            a.timestamp = d["timestamp"]
+            a.coord_x, a.coord_y, a.coord_z = pos["x"], pos["y"], pos["z"]
+            a.situation_summary = _radar_summary(d, hits)
+            if a.assessment_id not in touched:
+                touched[a.assessment_id] = (a, False)
+                stats["updated_markers"] += 1
+        rt.radar_markers.append({"assessment_id": a.assessment_id, "timestamp": d["timestamp"], "x": pos["x"], "y": pos["y"],
+                                 "submap_id": pos["submap_id"], "frame": d["position_frame"], "floor": s.current_floor})
+        db.add(LiveRadarDetection(log_id=raw.log_id, live_session_id=s.live_session_id, assessment_id=a.assessment_id,
+                                  time_us=d["time_us"], timestamp=d["timestamp"], floor=s.current_floor,
+                                  submap_id=pos["submap_id"], position_frame=d["position_frame"],
+                                  x=pos["x"], y=pos["y"], z=pos["z"], range_m=d.get("range_m"),
+                                  num_points=d.get("num_points")))
+    s.last_seen_at = now
+    db.commit()
+
+    messages: List[Dict[str, Any]] = []
+    aligns = latest_alignments(db, [s.live_session_id]) if touched else {}
+    for aid, (a, new) in touched.items():
+        last = rt.radar_notified.get(aid)
+        if not new and last is not None and a.timestamp - last < settings.LIVE_RADAR_NOTIFY_S * 1000.0:
+            continue
+        rt.radar_notified[aid] = a.timestamp
+        pos = (a.assessment_json or {}).get("map_position") or {}
+        al = aligns.get((s.live_session_id, pos.get("submap_id"))) if pos.get("submap_id") is not None else None
+        msg = live_marker_message(a, al, (a.assessment_json or {}).get("floor"))
+        msg["updated"] = not new
+        messages.append(msg)
+    return messages, stats
+
+
 def end_session(db: Session, s: LiveSession) -> Dict[str, Any]:
     s.status = "ENDED"
     s.ended_at = datetime.utcnow()
@@ -478,6 +608,10 @@ def _relabel_floor_since_last_change(db: Session, s: LiveSession, submap_id: int
         {LiveTrajectoryPoint.floor: floor}, synchronize_session=False)
     db.query(LiveFrame).filter(LiveFrame.live_session_id == s.live_session_id, LiveFrame.time_us >= first.time_us,
                                LiveFrame.floor != floor).update({LiveFrame.floor: floor}, synchronize_session=False)
+    db.query(LiveRadarDetection).filter(LiveRadarDetection.live_session_id == s.live_session_id,
+                                        LiveRadarDetection.time_us >= first.time_us,
+                                        LiveRadarDetection.floor != floor).update(
+        {LiveRadarDetection.floor: floor}, synchronize_session=False)
     return n
 
 
@@ -660,9 +794,15 @@ def live_marker_message(a: AIAssessment, al: Optional[LiveAlignment], floor: Opt
         "live_session_id": aj.get("live_session_id"),
         "floor": floor if floor is not None else aj.get("floor"),
         "map_position": pos,
-        "geo": geo_of(pos["x"], pos["y"], None, al) if pos else None,
+        "geo": geo_of(pos["x"], pos["y"], None, al) if pos and pos.get("submap_id") is not None else None,
         "coord_meaning": aj.get("coord_meaning"),
     })
+    if aj.get("analyzer") == RADAR_ANALYZER:
+        last = aj.get("last_detection") or {}
+        msg["radar"] = {"hits": aj.get("hits"), "first_timestamp": aj.get("first_timestamp"),
+                        "last_timestamp": aj.get("last_timestamp"), "range_m": last.get("range_m"),
+                        "azimuth_deg": last.get("azimuth_deg"), "num_points": last.get("num_points"),
+                        "position_frame": last.get("position_frame")}
     return msg
 
 
