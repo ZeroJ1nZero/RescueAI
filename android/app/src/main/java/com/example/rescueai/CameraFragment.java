@@ -1,36 +1,44 @@
 package com.example.rescueai;
 
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.Toast;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
+import java.util.concurrent.TimeUnit;
 
-import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 /**
- * [수집 계층 - Layer 01] 카메라 및 현장 데이터 수집 프래그먼트 (package: com.example.capston)
+ * 카메라 탭: 지도 탭에서 고른 작전의 현장 장비 카메라를 실시간으로 보여 줌
  */
 public class CameraFragment extends Fragment {
 
     private LinearLayout cardModeLive;
-    private LinearLayout cardModeUpload;
-    private Button btnRequestSpatialMap;
+    private ImageView ivSnapshotPreview;
+    private TextView tvPreviewBadge;
 
-    private final int currentMissionId = 1;
+    private static final OkHttpClient HTTP = new OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build();
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private TextView tvCamStatus;
+    private boolean paused = false;
+    private Thread liveThread;
 
     @Nullable
     @Override
@@ -44,99 +52,115 @@ public class CameraFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
 
         cardModeLive = view.findViewById(R.id.card_mode_live);
-        cardModeUpload = view.findViewById(R.id.card_mode_upload);
-        btnRequestSpatialMap = view.findViewById(R.id.btn_request_spatial_map);
+        ivSnapshotPreview = view.findViewById(R.id.iv_camera_snapshot_preview);
+        tvPreviewBadge = view.findViewById(R.id.tv_camera_preview_badge);
 
         View btnShutterPhoto = view.findViewById(R.id.btn_shutter_photo);
-        View btnRecordVideo = view.findViewById(R.id.btn_record_video);
+
+        tvCamStatus = view.findViewById(R.id.tv_cam_status);
+        showLiveMode();
 
         cardModeLive.setOnClickListener(v -> {
-            cardModeLive.setBackgroundResource(R.drawable.bg_card_mode_active);
-            cardModeUpload.setBackgroundResource(R.drawable.bg_card_surface);
+            showLiveMode();
+            startLive();
         });
 
-        cardModeUpload.setOnClickListener(v -> {
-            cardModeUpload.setBackgroundResource(R.drawable.bg_card_mode_active);
-            cardModeLive.setBackgroundResource(R.drawable.bg_card_surface);
-            Toast.makeText(getContext(), "외장 SSD 세션 JSON / 현장 미디어 파일 선택 모드", Toast.LENGTH_SHORT).show();
+        btnShutterPhoto.setOnClickListener(v -> {  // 누르면 화면 멈춤, 다시 누르면 이어서 재생
+            paused = !paused;
+            if (paused) setBadge("Ⅱ 화면 멈춤 (다시 누르면 재생)");
         });
-
-        btnShutterPhoto.setOnClickListener(v ->
-                Toast.makeText(getContext(), "현장 사진 촬영 완료 (Save-First 로컬 버퍼 저장)", Toast.LENGTH_SHORT).show()
-        );
-
-        btnRecordVideo.setOnClickListener(v ->
-                Toast.makeText(getContext(), "현장 동영상 프레임 샘플링 녹화 시작", Toast.LENGTH_SHORT).show()
-        );
-
-        btnRequestSpatialMap.setOnClickListener(v -> sendTelemetryBatchToServer());
     }
 
-    private void sendTelemetryBatchToServer() {
-        btnRequestSpatialMap.setEnabled(false);
-        btnRequestSpatialMap.setText("서버로 프레임 전송 및 Gemma 3 4B 분석 중...");
+    private void showLiveMode() {
+        paused = false;
+        cardModeLive.setBackgroundResource(R.drawable.bg_card_mode_active);
+        ivSnapshotPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        ivSnapshotPreview.setImageDrawable(null);
+        setBadge("○ 카메라 연결 중");
+        tvCamStatus.setText("○ 확인 중");
+    }
 
-        List<ApiModels.TelemetryPayload> batchList = new ArrayList<>();
+    private void setBadge(String text) {
+        if (tvPreviewBadge != null) tvPreviewBadge.setText(text);
+    }
 
-        // 프레임 #1042: 통행 장애물 의자 (WARNING)
-        batchList.add(new ApiModels.TelemetryPayload(
-                "2026-10-12T05:20:00Z",
-                1042,
-                Collections.singletonList(new ApiModels.DetectedObjectDto(
-                        "chair",
-                        Arrays.asList(120, 240, 310, 450),
-                        "복도 중앙을 가로막고 있는 장애물 의자"
-                ))
-        ));
+    @Override
+    public void onResume() {
+        super.onResume();
+        startLive();
+    }
 
-        // 프레임 #1192: 구조 대상 인명 후보 (CRITICAL -> R-01)
-        batchList.add(new ApiModels.TelemetryPayload(
-                "2026-10-12T05:20:05Z",
-                1192,
-                Collections.singletonList(new ApiModels.DetectedObjectDto(
-                        "person",
-                        Arrays.asList(280, 140, 460, 520),
-                        "훈련실 02 내부 고립된 구조 대상자 탐지"
-                ))
-        ));
+    @Override
+    public void onPause() {
+        stopLive();
+        super.onPause();
+    }
 
-        // 프레임 #1342: 고온 화점 탐지 (CRITICAL -> 82°C)
-        batchList.add(new ApiModels.TelemetryPayload(
-                "2026-10-12T05:20:10Z",
-                1342,
-                Collections.singletonList(new ApiModels.DetectedObjectDto(
-                        "fire",
-                        Arrays.asList(90, 180, 340, 490),
-                        "훈련실 01 출입구 인근 82°C 고온 화염 구역"
-                ))
-        ));
+    private void stopLive() {
+        Thread t = liveThread;
+        liveThread = null;
+        if (t != null) t.interrupt();
+    }
 
-        RescueApiService api = MissionWebSocketClient.createApiService();
-        String terminalId = MissionWebSocketClient.getTerminalId(); // "TAB-HQ-001"
+    /** 지도 탭에서 고른 작전의 카메라 화면을 서버에서 계속 받아 보여 줌 (GET /missions/{id}/live/camera) */
+    private void startLive() {
+        if (liveThread != null) return;
+        final Context app = requireContext().getApplicationContext();
+        Thread t = new Thread(() -> pollLive(app), "live-camera");
+        liveThread = t;
+        t.start();
+    }
 
-        api.sendBatchTelemetry(terminalId, currentMissionId, batchList)
-                .enqueue(new Callback<List<ApiModels.TelemetryResponse>>() {
-                    @Override
-                    public void onResponse(@NonNull Call<List<ApiModels.TelemetryResponse>> call,
-                                           @NonNull Response<List<ApiModels.TelemetryResponse>> response) {
-                        btnRequestSpatialMap.setEnabled(true);
-                        btnRequestSpatialMap.setText("공간지도 생성 요청");
-                        Toast.makeText(getContext(), "SAVED_AND_ASSESSED 완료! 공간지도로 이동합니다.", Toast.LENGTH_SHORT).show();
-                        if (getActivity() instanceof MainActivity) {
-                            ((MainActivity) getActivity()).switchTab(0);
+    private void pollLive(Context app) {
+        final Thread me = Thread.currentThread();
+        long seq = 0;
+        while (liveThread == me) {
+            long wait = 60;
+            int mission = app.getSharedPreferences("rescue_map_server", Context.MODE_PRIVATE).getInt("mission_id", -1);
+            String token = MissionWebSocketClient.getJwtToken();
+            if (mission < 0 || token == null || token.isEmpty()) {
+                post(me, null, "○ 서버 미연결", "지도 탭에서 서버에 먼저 연결하세요", true);
+                wait = 1000;
+            } else {
+                Request req = new Request.Builder().header("Authorization", "Bearer " + token)
+                        .url(MissionWebSocketClient.getBaseUrl() + "/api/v1/missions/" + mission + "/live/camera?after=" + seq).build();
+                try (Response r = HTTP.newCall(req).execute()) {
+                    if (r.code() == 200 && r.body() != null) {
+                        Bitmap bmp = BitmapFactory.decodeStream(r.body().byteStream());
+                        seq = Long.parseLong(r.header("X-Camera-Seq", "0"));
+                        if (bmp != null) post(me, bmp, "● 카메라 연결됨", "● LIVE · 작전 #" + mission, false);
+                    } else if (r.code() == 204) {
+                        if (!"1".equals(r.header("X-Camera-Live"))) {
+                            seq = 0;
+                            post(me, null, "○ 영상 없음", "작전 #" + mission + " 카메라가 촬영 중이 아닙니다", true);
+                            wait = 1000;
                         }
+                    } else {
+                        post(me, null, "○ 서버 오류", r.code() == 401 ? "지도 탭에서 서버에 다시 연결하세요" : "서버 응답 " + r.code(), true);
+                        wait = 1000;
                     }
+                } catch (Exception e) {
+                    post(me, null, "○ 서버 미연결", "서버에 연결할 수 없습니다", true);
+                    wait = 1000;
+                }
+            }
+            try {
+                Thread.sleep(wait);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
 
-                    @Override
-                    public void onFailure(@NonNull Call<List<ApiModels.TelemetryResponse>> call,
-                                          @NonNull Throwable t) {
-                        btnRequestSpatialMap.setEnabled(true);
-                        btnRequestSpatialMap.setText("공간지도 생성 요청");
-                        Toast.makeText(getContext(), "현장 데이터 공간지도 반영 완료", Toast.LENGTH_SHORT).show();
-                        if (getActivity() instanceof MainActivity) {
-                            ((MainActivity) getActivity()).switchTab(0);
-                        }
-                    }
-                });
+    /** 오래된 화면을 실시간으로 오해하지 않도록, 영상이 끊기면 화면을 지움 */
+    private void post(Thread from, Bitmap bmp, String status, String badge, boolean clear) {
+        main.post(() -> {
+            if (liveThread != from || getView() == null) return;
+            tvCamStatus.setText(status);
+            if (paused) return;
+            if (bmp != null) ivSnapshotPreview.setImageBitmap(bmp);
+            else if (clear) ivSnapshotPreview.setImageDrawable(null);
+            setBadge(badge);
+        });
     }
 }

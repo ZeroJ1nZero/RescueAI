@@ -1,0 +1,89 @@
+{
+  "_note": "Walk recording for the demo: raw capture only, no odometry, no server. Uncompressed (about 43 MB/s, 2.6 GB/min) so the writer keeps 30 fps. Replay the result with spatial-pc-live.json (PC) or spatial-jetson-replay.json (Jetson).",
+  "source": {
+    "kind": "orbbec",
+    "serial": null,
+    "expected_model": "Orbbec Gemini 2",
+    "color_width": 640,
+    "color_height": 480,
+    "depth_width": 640,
+    "depth_height": 400,
+    "fps": 30,
+    "imu": true,
+    "imu_queue_size": 2048,
+    "timeout_seconds": 5
+  },
+  "storage": {
+    "path": "../results/walk-sessions",
+    "mount_path": null,
+    "expected_uuid": null,
+    "min_free_bytes": 10737418240,
+    "allow_local": true,
+    "pc_development_capture": true
+  },
+  "queues": {
+    "raw": 32,
+    "ai": 4,
+    "result": 8,
+    "raw_timeout_s": 2
+  },
+  "sync": {
+    "tolerance_us": 20000
+  },
+  "hdf5": {
+    "compression": null,
+    "chunk_rows": 128
+  },
+  "detector": {
+    "backend": "disabled",
+    "model": null,
+    "input_size": [
+      320,
+      320
+    ],
+    "interval": 3,
+    "confidence": 0.4,
+    "classes": [],
+    "dynamic_classes": [
+      "person",
+      "car",
+      "bus",
+      "bicycle",
+      "motorcycle",
+      "dog",
+      "cat"
+    ],
+    "require_model": false
+  },
+  "pose": {
+    "backend": "disabled"
+  },
+  "depth": {
+    "min_m": 0.1,
+    "max_m": 10,
+    "sample_stride": 8
+  },
+  "gpio": {
+    "backend": "none",
+    "button_pin": null,
+    "led_pin": null,
+    "mode": "BOARD",
+    "debounce_ms": 250
+  },
+  "live": {
+    "enabled": false,
+    "server_url": "http://127.0.0.1:8000",
+    "mission_id": 1,
+    "device_id": "EDGE-CAM-01",
+    "device_key_env": "RESCUE_EDGE_DEVICE_KEY",
+    "device_key": "rescue-edge-secret-key-01",
+    "pose_hz": 10,
+    "batch_interval_s": 0.2,
+    "frame_interval_s": 1.0,
+    "points_stride": 4,
+    "jpeg_quality": 85,
+    "timeout_s": 3,
+    "retry_s": 2,
+    "pose_backlog": 3000
+  }
+}

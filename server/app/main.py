@@ -20,6 +20,19 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
+@app.on_event("startup")
+async def _start_live_analyzer():
+    """실시간 스냅샷 Gemma 분석 작업자 (GEMMA_API_URL 없으면 원본만 저장)"""
+    from app.services.live_map import live_analyzer
+    live_analyzer.start()
+
+
+@app.on_event("shutdown")
+async def _stop_live_analyzer():
+    from app.services.live_map import live_analyzer
+    await live_analyzer.stop()
+
+
 # CORS 설정 (현장 안드로이드 태블릿 및 로컬 통제망 허용)
 app.add_middleware(
     CORSMiddleware,

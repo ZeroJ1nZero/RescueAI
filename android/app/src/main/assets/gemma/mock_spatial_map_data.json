@@ -1,0 +1,569 @@
+{
+  "export_info": {
+    "exported_at": "2026-12-15T00:10:00",
+    "source_db": "rescue_ai (SQLite Local Mirror / MariaDB Compatible)",
+    "date_kst": "2026-12-15",
+    "model": "gemma3:4b (Ollama)",
+    "note": "실제 서버 MariaDB 및 map_data JSON 규격과 동일한 모의 공간지도 데이터셋 (map_local m 좌표, trajectory, radar_points, alignment 포함)"
+  },
+  "mission": {
+    "mission_id": 1,
+    "building_id": 1,
+    "device_id": "EDGE-CAM-01",
+    "commander_id": 2,
+    "title": "모의 화재진압 및 인명구조 작전 1호",
+    "start_time": "2026-12-15T00:05:00",
+    "end_time": null,
+    "status": "ACTIVE"
+  },
+  "building": {
+    "building_id": 1,
+    "name": "소방방재 테스트빌딩 A동",
+    "address": "서울특별시 소방훈련센터 모의건물 1호",
+    "floors_count": 2,
+    "description": "저조도 및 연기 모의 환경 시험용 훈련동",
+    "created_at": "2026-10-03T09:00:15",
+    "latitude": 37.5724,
+    "longitude": 126.977,
+    "layout_preset": "TRAINING_A"
+  },
+  "buildings": [
+    {
+      "building_id": 1,
+      "name": "소방방재 테스트빌딩 A동",
+      "address": "서울특별시 소방훈련센터 모의건물 1호",
+      "floors_count": 2,
+      "description": "저조도 및 연기 모의 환경 시험용 훈련동",
+      "created_at": "2026-10-03T09:00:15",
+      "latitude": 37.5724,
+      "longitude": 126.977,
+      "layout_preset": "TRAINING_A"
+    },
+    {
+      "building_id": 2,
+      "name": "연암소방훈련센터 B동",
+      "address": "충청남도 천안시 연암로 313 훈련관",
+      "floors_count": 3,
+      "description": "중앙 복도 양측 다실 구획형 실내 수색 훈련동",
+      "created_at": "2026-11-01T10:00:00",
+      "latitude": 36.9491,
+      "longitude": 127.1489,
+      "layout_preset": "CORRIDOR_B"
+    },
+    {
+      "building_id": 3,
+      "name": "복합상가 모의현장 C동",
+      "address": "서울특별시 종로구 세종대로 175 모의상가",
+      "floors_count": 2,
+      "description": "대형 개방 홀 및 다중 비상구 구조 복합상가",
+      "created_at": "2026-11-15T11:30:00",
+      "latitude": 37.5729,
+      "longitude": 126.9768,
+      "layout_preset": "OPEN_HALL_C"
+    }
+  ],
+  "floor_plans": [
+    {
+      "map_id": 1,
+      "building_id": 1,
+      "floor": 1,
+      "file_path": "maps/building_a_floor_1.glb",
+      "scale_factor": 1.0,
+      "origin_x": 0.0,
+      "origin_y": 0.0,
+      "origin_z": 0.0,
+      "created_at": "2026-10-03T09:00:15",
+      "floor_plan_image": "maps/floorplans/building_a_1f.png",
+      "width_meter": 30.0,
+      "height_meter": 20.0
+    },
+    {
+      "map_id": 2,
+      "building_id": 1,
+      "floor": 2,
+      "file_path": "maps/building_a_floor_2.glb",
+      "scale_factor": 1.0,
+      "origin_x": 0.0,
+      "origin_y": 0.0,
+      "origin_z": 3.5,
+      "created_at": "2026-10-03T09:00:15",
+      "floor_plan_image": "maps/floorplans/building_a_2f.png",
+      "width_meter": 30.0,
+      "height_meter": 20.0
+    },
+    {
+      "map_id": 3,
+      "building_id": 2,
+      "floor": 1,
+      "file_path": "maps/building_b_floor_1.glb",
+      "scale_factor": 1.0,
+      "origin_x": 0.0,
+      "origin_y": 0.0,
+      "origin_z": 0.0,
+      "created_at": "2026-11-01T10:00:00",
+      "floor_plan_image": "maps/floorplans/building_b_1f.png",
+      "width_meter": 24.0,
+      "height_meter": 18.0
+    },
+    {
+      "map_id": 4,
+      "building_id": 2,
+      "floor": 2,
+      "file_path": "maps/building_b_floor_2.glb",
+      "scale_factor": 1.0,
+      "origin_x": 0.0,
+      "origin_y": 0.0,
+      "origin_z": 3.5,
+      "created_at": "2026-11-01T10:00:00",
+      "floor_plan_image": "maps/floorplans/building_b_2f.png",
+      "width_meter": 24.0,
+      "height_meter": 18.0
+    },
+    {
+      "map_id": 5,
+      "building_id": 3,
+      "floor": 1,
+      "file_path": "maps/building_c_floor_1.glb",
+      "scale_factor": 1.0,
+      "origin_x": 0.0,
+      "origin_y": 0.0,
+      "origin_z": 0.0,
+      "created_at": "2026-11-15T11:30:00",
+      "floor_plan_image": "maps/floorplans/building_c_1f.png",
+      "width_meter": 36.0,
+      "height_meter": 24.0
+    }
+  ],
+  "sessions": [
+    {
+      "session_map_id": 101,
+      "mission_id": 1,
+      "session_key": "20261215T000500-mock01",
+      "schema_version": "1.1.0",
+      "result_status": "complete",
+      "synthetic": 1,
+      "hdf5_sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "source_kind": "onboard_sensors",
+      "source_name": "RescueAI Mock Tactical Session",
+      "device_note": "Gemini 2 RGB-D + mmWave Radar + IMU Mock Stream",
+      "coordinate_frame": "session map_local (X forward, Y left, Z up), m",
+      "origin_note": "entry point (0, 0, 0) configured by incident commander",
+      "trajectory_source": "camera_pose",
+      "trajectory_count": 17,
+      "trajectory_length_m": 27.6,
+      "radar_point_count": 48,
+      "radar_raw_point_count": 1240,
+      "radar_voxel_m": 0.25,
+      "created_at": "2026-12-15T00:05:00",
+      "alignment": {
+        "session_map_id": 101,
+        "status": "confirmed",
+        "entry_latitude": 37.5724,
+        "entry_longitude": 126.977,
+        "entry_heading_deg": 0.0,
+        "offset_east_m": 7.5,
+        "offset_north_m": 1.5,
+        "building_id": 1,
+        "floor": 1,
+        "outline_source": "floor_plan_preset",
+        "note": "1층 남측 주출입구 진입 기준 (북쪽 0°)",
+        "updated_at": "2026-12-15T00:05:00"
+      },
+      "trajectory": [
+        { "seq": 0,  "submap_id": 0, "time_us": 0,        "timestamp": 1797260700000, "x": 0.0,  "y": 0.0,   "z": 0.0, "yaw_rad": 0.0 },
+        { "seq": 1,  "submap_id": 0, "time_us": 2000000,  "timestamp": 1797260702000, "x": 1.8,  "y": 0.1,   "z": 0.0, "yaw_rad": 0.05 },
+        { "seq": 2,  "submap_id": 0, "time_us": 4000000,  "timestamp": 1797260704000, "x": 3.6,  "y": -0.2,  "z": 0.0, "yaw_rad": -0.08 },
+        { "seq": 3,  "submap_id": 0, "time_us": 6000000,  "timestamp": 1797260706000, "x": 5.4,  "y": -0.6,  "z": 0.0, "yaw_rad": -0.15 },
+        { "seq": 4,  "submap_id": 0, "time_us": 8000000,  "timestamp": 1797260708000, "x": 7.2,  "y": -1.1,  "z": 0.0, "yaw_rad": -0.35 },
+        { "seq": 5,  "submap_id": 0, "time_us": 10000000, "timestamp": 1797260710000, "x": 8.6,  "y": -1.8,  "z": 0.0, "yaw_rad": -0.95 },
+        { "seq": 6,  "submap_id": 0, "time_us": 12000000, "timestamp": 1797260712000, "x": 8.8,  "y": -3.6,  "z": 0.0, "yaw_rad": -1.52 },
+        { "seq": 7,  "submap_id": 0, "time_us": 14000000, "timestamp": 1797260714000, "x": 8.9,  "y": -5.5,  "z": 0.0, "yaw_rad": -1.55 },
+        { "seq": 8,  "submap_id": 0, "time_us": 16000000, "timestamp": 1797260716000, "x": 9.3,  "y": -7.2,  "z": 0.0, "yaw_rad": -1.42 },
+        { "seq": 9,  "submap_id": 0, "time_us": 18000000, "timestamp": 1797260718000, "x": 8.9,  "y": -9.0,  "z": 0.0, "yaw_rad": -1.58 },
+        { "seq": 10, "submap_id": 0, "time_us": 20000000, "timestamp": 1797260720000, "x": 8.8,  "y": -10.8, "z": 0.0, "yaw_rad": -1.55 },
+        { "seq": 11, "submap_id": 0, "time_us": 22000000, "timestamp": 1797260722000, "x": 9.0,  "y": -12.6, "z": 0.0, "yaw_rad": -1.20 },
+        { "seq": 12, "submap_id": 0, "time_us": 24000000, "timestamp": 1797260724000, "x": 10.2, "y": -13.4, "z": 0.0, "yaw_rad": -0.45 },
+        { "seq": 13, "submap_id": 0, "time_us": 26000000, "timestamp": 1797260726000, "x": 11.6, "y": -13.6, "z": 0.0, "yaw_rad": -0.18 },
+        { "seq": 14, "submap_id": 0, "time_us": 28000000, "timestamp": 1797260728000, "x": 12.8, "y": -13.8, "z": 0.0, "yaw_rad": -0.22 },
+        { "seq": 15, "submap_id": 0, "time_us": 30000000, "timestamp": 1797260730000, "x": 13.8, "y": -14.0, "z": 0.0, "yaw_rad": -0.30 },
+        { "seq": 16, "submap_id": 0, "time_us": 32000000, "timestamp": 1797260732000, "x": 14.2, "y": -14.2, "z": 0.0, "yaw_rad": -0.42 }
+      ],
+      "radar_points": [
+        { "sensor": "radar", "submap_id": 0, "x": 1.2,  "y": 2.6,   "z": 1.1, "hit_count": 14, "mean_intensity": 0.78, "first_time_us": 1000000,  "last_time_us": 4000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 2.4,  "y": 2.7,   "z": 1.0, "hit_count": 18, "mean_intensity": 0.82, "first_time_us": 2000000,  "last_time_us": 5000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 3.5,  "y": 2.8,   "z": 1.2, "hit_count": 21, "mean_intensity": 0.86, "first_time_us": 3000000,  "last_time_us": 6000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 4.8,  "y": 2.6,   "z": 1.1, "hit_count": 12, "mean_intensity": 0.71, "first_time_us": 4000000,  "last_time_us": 7000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.2,  "y": 2.4,   "z": 1.0, "hit_count": 15, "mean_intensity": 0.76, "first_time_us": 5000000,  "last_time_us": 8000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -3.2,  "z": 1.1, "hit_count": 19, "mean_intensity": 0.81, "first_time_us": 6000000,  "last_time_us": 10000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -4.6,  "z": 1.0, "hit_count": 24, "mean_intensity": 0.89, "first_time_us": 8000000,  "last_time_us": 12000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -6.0,  "z": 1.1, "hit_count": 22, "mean_intensity": 0.85, "first_time_us": 10000000, "last_time_us": 14000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -7.5,  "z": 1.2, "hit_count": 20, "mean_intensity": 0.83, "first_time_us": 12000000, "last_time_us": 16000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -9.0,  "z": 1.0, "hit_count": 17, "mean_intensity": 0.79, "first_time_us": 14000000, "last_time_us": 18000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -10.5, "z": 1.1, "hit_count": 25, "mean_intensity": 0.90, "first_time_us": 16000000, "last_time_us": 20000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -12.0, "z": 1.2, "hit_count": 19, "mean_intensity": 0.84, "first_time_us": 18000000, "last_time_us": 22000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 6.5,  "y": -13.5, "z": 1.0, "hit_count": 16, "mean_intensity": 0.77, "first_time_us": 20000000, "last_time_us": 23000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": 1.2,   "z": 1.2, "hit_count": 23, "mean_intensity": 0.88, "first_time_us": 9000000,  "last_time_us": 13000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -0.4,  "z": 1.1, "hit_count": 26, "mean_intensity": 0.91, "first_time_us": 10000000, "last_time_us": 14000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -2.0,  "z": 1.2, "hit_count": 21, "mean_intensity": 0.84, "first_time_us": 11000000, "last_time_us": 15000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -3.5,  "z": 1.1, "hit_count": 18, "mean_intensity": 0.79, "first_time_us": 12000000, "last_time_us": 16000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -5.0,  "z": 1.2, "hit_count": 28, "mean_intensity": 0.93, "first_time_us": 13000000, "last_time_us": 17000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -6.5,  "z": 1.1, "hit_count": 22, "mean_intensity": 0.85, "first_time_us": 14000000, "last_time_us": 18000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -8.0,  "z": 1.0, "hit_count": 19, "mean_intensity": 0.82, "first_time_us": 15000000, "last_time_us": 19000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -9.5,  "z": 1.2, "hit_count": 24, "mean_intensity": 0.87, "first_time_us": 16000000, "last_time_us": 20000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.2, "y": -11.0, "z": 1.1, "hit_count": 27, "mean_intensity": 0.92, "first_time_us": 18000000, "last_time_us": 22000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 7.6,  "y": -6.3,  "z": 0.7, "hit_count": 16, "mean_intensity": 0.75, "first_time_us": 14000000, "last_time_us": 17000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 8.0,  "y": -6.7,  "z": 0.6, "hit_count": 14, "mean_intensity": 0.73, "first_time_us": 14000000, "last_time_us": 17000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 10.9, "y": -11.3, "z": 0.8, "hit_count": 15, "mean_intensity": 0.76, "first_time_us": 21000000, "last_time_us": 25000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 12.2, "y": -11.4, "z": 1.1, "hit_count": 20, "mean_intensity": 0.84, "first_time_us": 24000000, "last_time_us": 28000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 13.6, "y": -11.4, "z": 1.2, "hit_count": 22, "mean_intensity": 0.86, "first_time_us": 25000000, "last_time_us": 29000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 15.0, "y": -11.4, "z": 1.1, "hit_count": 19, "mean_intensity": 0.82, "first_time_us": 26000000, "last_time_us": 30000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 16.4, "y": -11.4, "z": 1.0, "hit_count": 17, "mean_intensity": 0.80, "first_time_us": 27000000, "last_time_us": 31000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 17.5, "y": -12.0, "z": 1.2, "hit_count": 24, "mean_intensity": 0.90, "first_time_us": 28000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 17.5, "y": -13.5, "z": 1.2, "hit_count": 26, "mean_intensity": 0.91, "first_time_us": 28000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 17.5, "y": -15.0, "z": 1.1, "hit_count": 23, "mean_intensity": 0.88, "first_time_us": 29000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 17.5, "y": -16.5, "z": 1.1, "hit_count": 21, "mean_intensity": 0.85, "first_time_us": 29000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 16.0, "y": -17.0, "z": 1.0, "hit_count": 18, "mean_intensity": 0.81, "first_time_us": 30000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 14.5, "y": -17.0, "z": 1.1, "hit_count": 20, "mean_intensity": 0.84, "first_time_us": 30000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 13.0, "y": -17.0, "z": 1.2, "hit_count": 17, "mean_intensity": 0.78, "first_time_us": 29000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 11.5, "y": -17.0, "z": 1.1, "hit_count": 15, "mean_intensity": 0.74, "first_time_us": 28000000, "last_time_us": 31000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 12.6, "y": -1.0,  "z": 1.1, "hit_count": 14, "mean_intensity": 0.72, "first_time_us": 10000000, "last_time_us": 15000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 14.2, "y": -1.0,  "z": 1.2, "hit_count": 16, "mean_intensity": 0.76, "first_time_us": 11000000, "last_time_us": 16000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 15.8, "y": -1.0,  "z": 1.1, "hit_count": 13, "mean_intensity": 0.70, "first_time_us": 12000000, "last_time_us": 17000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 13.5, "y": -5.0,  "z": 1.3, "hit_count": 19, "mean_intensity": 0.83, "first_time_us": 13000000, "last_time_us": 18000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 14.2, "y": -5.8,  "z": 1.2, "hit_count": 21, "mean_intensity": 0.85, "first_time_us": 14000000, "last_time_us": 19000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 4.4,  "y": -5.0,  "z": 0.8, "hit_count": 12, "mean_intensity": 0.68, "first_time_us": 5000000,  "last_time_us": 9000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 4.8,  "y": -5.6,  "z": 0.9, "hit_count": 15, "mean_intensity": 0.74, "first_time_us": 6000000,  "last_time_us": 10000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 3.0,  "y": 2.6,   "z": 0.7, "hit_count": 11, "mean_intensity": 0.65, "first_time_us": 2000000,  "last_time_us": 5000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 1.5,  "y": -14.5, "z": 1.0, "hit_count": 14, "mean_intensity": 0.71, "first_time_us": 20000000, "last_time_us": 24000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 15.5, "y": -15.2, "z": 0.6, "hit_count": 20, "mean_intensity": 0.87, "first_time_us": 30000000, "last_time_us": 32000000 },
+        { "sensor": "radar", "submap_id": 0, "x": 15.8, "y": -15.6, "z": 0.5, "hit_count": 18, "mean_intensity": 0.83, "first_time_us": 31000000, "last_time_us": 32000000 }
+      ]
+    }
+  ],
+  "markers": [
+    {
+      "assessment_id": 1001,
+      "session_key": "20261215T000500-mock01",
+      "frame_id": 480,
+      "timestamp": 1797260731000,
+      "device_id": "EDGE-CAM-01",
+      "hazard_level": "CRITICAL",
+      "poi_type": "PERSON_RESCUE",
+      "human_detected": true,
+      "title": "[CRITICAL] 구조 대상자 발견 (훈련실 02)",
+      "situation_summary": "훈련실 02 북동측 구석 바닥에 쓰러진 구조 대상자 1명 확인. 연기 농도 높음.",
+      "human_status": "의식 저하 추정 · 움직임 미약",
+      "action_recommendation": "화점(H-01) 우회하여 중앙 복도 동측 안전 경로로 즉시 진입 및 구조 실시.",
+      "coord": {
+        "x": 15.6,
+        "y": -15.4,
+        "z": 0.4,
+        "unit": "m (map_local: X forward, Y left, Z up)"
+      },
+      "image_size": [640, 480],
+      "detected_objects": [
+        {
+          "class": "person",
+          "screen_box": [220, 170, 410, 430],
+          "description": "바닥에 쓰러져 있는 구조 대상자 1명"
+        }
+      ],
+      "confidence": 0.96,
+      "snapshot_file": "snapshots/snapshot_m1_1797147131029_e4708cb2_0.jpg",
+      "model": "gemma3:4b"
+    },
+    {
+      "assessment_id": 1002,
+      "session_key": "20261215T000500-mock01",
+      "frame_id": 120,
+      "timestamp": 1797260708000,
+      "device_id": "EDGE-CAM-01",
+      "hazard_level": "CRITICAL",
+      "poi_type": "PERSON_RESCUE",
+      "human_detected": true,
+      "title": "[CRITICAL] 구조 대상자 발견 (장비실 인근)",
+      "situation_summary": "장비실 진입 통로 인근에 연기로 고립된 구조 대상자 1명 관측.",
+      "human_status": "앉아 있는 상태 · 대피 지원 필요",
+      "action_recommendation": "진입지점에서 최단 안전 경로로 우선 대피 유도.",
+      "coord": {
+        "x": 4.6,
+        "y": -5.2,
+        "z": 0.5,
+        "unit": "m (map_local: X forward, Y left, Z up)"
+      },
+      "image_size": [640, 480],
+      "detected_objects": [
+        {
+          "class": "person",
+          "screen_box": [180, 190, 350, 420],
+          "description": "장비실 벽면 근처에 웅크린 구조 대상자"
+        }
+      ],
+      "confidence": 0.93,
+      "snapshot_file": "snapshots/snapshot_m1_1797147132031_e4708cb2_29.jpg",
+      "model": "gemma3:4b"
+    },
+    {
+      "assessment_id": 1003,
+      "session_key": "20261215T000500-mock01",
+      "frame_id": 240,
+      "timestamp": 1797260715000,
+      "device_id": "EDGE-CAM-01",
+      "hazard_level": "CRITICAL",
+      "poi_type": "FIRE_HOTSPOT",
+      "human_detected": false,
+      "title": "[CRITICAL] 고온 발화 구역 (86.4°C)",
+      "situation_summary": "훈련실 01 중앙부 고온 화염 및 농연 집중(최고 86.4°C). 플래시오버 주의.",
+      "human_status": null,
+      "action_recommendation": "직접 통과 금지. 방수 전개 및 반경 4m 이상 안전거리 확보.",
+      "coord": {
+        "x": 13.8,
+        "y": -5.4,
+        "z": 1.1,
+        "unit": "m (map_local: X forward, Y left, Z up)"
+      },
+      "image_size": [640, 480],
+      "detected_objects": [
+        {
+          "class": "fire",
+          "screen_box": [140, 120, 480, 400],
+          "description": "훈련실 01 내부 고온 화점 구역 (86.4°C)"
+        }
+      ],
+      "confidence": 0.95,
+      "snapshot_file": "snapshots/snapshot_m1_1797147133033_e4708cb2_59.jpg",
+      "model": "gemma3:4b"
+    },
+    {
+      "assessment_id": 1004,
+      "session_key": "20261215T000500-mock01",
+      "frame_id": 180,
+      "timestamp": 1797260712000,
+      "device_id": "EDGE-CAM-01",
+      "hazard_level": "WARNING",
+      "poi_type": "FIRE_HOTSPOT",
+      "human_detected": false,
+      "title": "[WARNING] 복사열 상승 구역 (64.2°C)",
+      "situation_summary": "준비실 상부 복사열 상승 및 열기 확산 관측(64.2°C).",
+      "human_status": null,
+      "action_recommendation": "열화상 모니터링 지속 및 준비실 진입 시 보호장비 점검.",
+      "coord": {
+        "x": 14.2,
+        "y": 3.2,
+        "z": 0.9,
+        "unit": "m (map_local: X forward, Y left, Z up)"
+      },
+      "image_size": [640, 480],
+      "detected_objects": [
+        {
+          "class": "fire",
+          "screen_box": [90, 80, 320, 290],
+          "description": "준비실 천장부 복사열 상승 구역"
+        }
+      ],
+      "confidence": 0.88,
+      "snapshot_file": "snapshots/snapshot_m1_1797147134035_e4708cb2_89.jpg",
+      "model": "gemma3:4b"
+    },
+    {
+      "assessment_id": 1005,
+      "session_key": "20261215T000500-mock01",
+      "frame_id": 270,
+      "timestamp": 1797260717000,
+      "device_id": "EDGE-CAM-01",
+      "hazard_level": "WARNING",
+      "poi_type": "OBSTACLE_HAZARD",
+      "human_detected": false,
+      "title": "[WARNING] 낙하 장애물 (중앙 복도)",
+      "situation_summary": "중앙 복도 통로 일부를 가로막은 전도 선반 및 의자 다수 확인.",
+      "human_status": null,
+      "action_recommendation": "북측 벽면 측 우회 통로로 이동 권고.",
+      "coord": {
+        "x": 7.8,
+        "y": -6.5,
+        "z": 0.6,
+        "unit": "m (map_local: X forward, Y left, Z up)"
+      },
+      "image_size": [640, 480],
+      "detected_objects": [
+        {
+          "class": "obstacle",
+          "screen_box": [160, 220, 440, 450],
+          "description": "복도 중앙을 부분 차단한 낙하 선반 및 의자"
+        }
+      ],
+      "confidence": 0.91,
+      "snapshot_file": "snapshots/snapshot_m1_1797147135038_e4708cb2_119.jpg",
+      "model": "gemma3:4b"
+    },
+    {
+      "assessment_id": 1006,
+      "session_key": "20261215T000500-mock01",
+      "frame_id": 360,
+      "timestamp": 1797260724000,
+      "device_id": "EDGE-CAM-01",
+      "hazard_level": "WARNING",
+      "poi_type": "OBSTACLE_HAZARD",
+      "human_detected": false,
+      "title": "[WARNING] 출입구 적재 장애물",
+      "situation_summary": "훈련실 02 출입구 앞 전도된 장비 보관함으로 통행 폭 협소.",
+      "human_status": null,
+      "action_recommendation": "들것 이송 시 장애물 우선 제거 필요.",
+      "coord": {
+        "x": 11.0,
+        "y": -11.2,
+        "z": 0.5,
+        "unit": "m (map_local: X forward, Y left, Z up)"
+      },
+      "image_size": [640, 480],
+      "detected_objects": [
+        {
+          "class": "obstacle",
+          "screen_box": [190, 240, 410, 460],
+          "description": "출입구 앞 전도된 장비 적재함"
+        }
+      ],
+      "confidence": 0.89,
+      "snapshot_file": "snapshots/snapshot_m1_1797147136040_e4708cb2_149.jpg",
+      "model": "gemma3:4b"
+    },
+    {
+      "assessment_id": 1007,
+      "session_key": "20261215T000500-mock01",
+      "frame_id": 60,
+      "timestamp": 1797260704000,
+      "device_id": "EDGE-CAM-01",
+      "hazard_level": "NORMAL",
+      "poi_type": "OBSTACLE_HAZARD",
+      "human_detected": false,
+      "title": "[NORMAL] 소화기 보관 랙",
+      "situation_summary": "진입로 좌측 벽면에 고정된 소화기 보관 랙 확인.",
+      "human_status": null,
+      "action_recommendation": "초기 진화 시 활용 가능, 통행 지장 없음.",
+      "coord": {
+        "x": 3.2,
+        "y": 2.8,
+        "z": 0.4,
+        "unit": "m (map_local: X forward, Y left, Z up)"
+      },
+      "image_size": [640, 480],
+      "detected_objects": [
+        {
+          "class": "fire_extinguisher",
+          "screen_box": [120, 260, 260, 450],
+          "description": "진입로 좌측 소화기 랙"
+        }
+      ],
+      "confidence": 0.85,
+      "snapshot_file": "snapshots/snapshot_m1_1797147137042_e4708cb2_179.jpg",
+      "model": "gemma3:4b"
+    }
+  ],
+  "detection_events": [
+    {
+      "event_id": 2001,
+      "mission_id": 1,
+      "device_id": "EDGE-CAM-01",
+      "timestamp": 1797260731000,
+      "event_type": "PERSON",
+      "confidence": 0.96,
+      "coord_x": 15.6,
+      "coord_y": -15.4,
+      "coord_z": 0.4,
+      "max_temperature": 36.8,
+      "snapshot_path": "snapshots/snapshot_m1_1797147131029_e4708cb2_0.jpg",
+      "created_at": "2026-12-15T00:05:31",
+      "snapshot_file": "snapshots/snapshot_m1_1797147131029_e4708cb2_0.jpg"
+    },
+    {
+      "event_id": 2002,
+      "mission_id": 1,
+      "device_id": "EDGE-CAM-01",
+      "timestamp": 1797260708000,
+      "event_type": "PERSON",
+      "confidence": 0.93,
+      "coord_x": 4.6,
+      "coord_y": -5.2,
+      "coord_z": 0.5,
+      "max_temperature": 37.1,
+      "snapshot_path": "snapshots/snapshot_m1_1797147132031_e4708cb2_29.jpg",
+      "created_at": "2026-12-15T00:05:08",
+      "snapshot_file": "snapshots/snapshot_m1_1797147132031_e4708cb2_29.jpg"
+    },
+    {
+      "event_id": 2003,
+      "mission_id": 1,
+      "device_id": "EDGE-CAM-01",
+      "timestamp": 1797260715000,
+      "event_type": "FIRE",
+      "confidence": 0.95,
+      "coord_x": 13.8,
+      "coord_y": -5.4,
+      "coord_z": 1.1,
+      "max_temperature": 86.4,
+      "snapshot_path": "snapshots/snapshot_m1_1797147133033_e4708cb2_59.jpg",
+      "created_at": "2026-12-15T00:05:15",
+      "snapshot_file": "snapshots/snapshot_m1_1797147133033_e4708cb2_59.jpg"
+    },
+    {
+      "event_id": 2004,
+      "mission_id": 1,
+      "device_id": "EDGE-CAM-01",
+      "timestamp": 1797260712000,
+      "event_type": "FIRE",
+      "confidence": 0.88,
+      "coord_x": 14.2,
+      "coord_y": 3.2,
+      "coord_z": 0.9,
+      "max_temperature": 64.2,
+      "snapshot_path": "snapshots/snapshot_m1_1797147134035_e4708cb2_89.jpg",
+      "created_at": "2026-12-15T00:05:12",
+      "snapshot_file": "snapshots/snapshot_m1_1797147134035_e4708cb2_89.jpg"
+    },
+    {
+      "event_id": 2005,
+      "mission_id": 1,
+      "device_id": "EDGE-CAM-01",
+      "timestamp": 1797260717000,
+      "event_type": "HAZARD",
+      "confidence": 0.91,
+      "coord_x": 7.8,
+      "coord_y": -6.5,
+      "coord_z": 0.6,
+      "max_temperature": 31.5,
+      "snapshot_path": "snapshots/snapshot_m1_1797147135038_e4708cb2_119.jpg",
+      "created_at": "2026-12-15T00:05:17",
+      "snapshot_file": "snapshots/snapshot_m1_1797147135038_e4708cb2_119.jpg"
+    },
+    {
+      "event_id": 2006,
+      "mission_id": 1,
+      "device_id": "EDGE-CAM-01",
+      "timestamp": 1797260724000,
+      "event_type": "HAZARD",
+      "confidence": 0.89,
+      "coord_x": 11.0,
+      "coord_y": -11.2,
+      "coord_z": 0.5,
+      "max_temperature": 29.8,
+      "snapshot_path": "snapshots/snapshot_m1_1797147136040_e4708cb2_149.jpg",
+      "created_at": "2026-12-15T00:05:24",
+      "snapshot_file": "snapshots/snapshot_m1_1797147136040_e4708cb2_149.jpg"
+    },
+    {
+      "event_id": 2007,
+      "mission_id": 1,
+      "device_id": "EDGE-CAM-01",
+      "timestamp": 1797260704000,
+      "event_type": "HAZARD",
+      "confidence": 0.85,
+      "coord_x": 3.2,
+      "coord_y": 2.8,
+      "coord_z": 0.4,
+      "max_temperature": 24.0,
+      "snapshot_path": "snapshots/snapshot_m1_1797147137042_e4708cb2_179.jpg",
+      "created_at": "2026-12-15T00:05:04",
+      "snapshot_file": "snapshots/snapshot_m1_1797147137042_e4708cb2_179.jpg"
+    }
+  ]
+}

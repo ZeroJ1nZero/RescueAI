@@ -1,7 +1,10 @@
 package com.example.rescueai;
 
+import java.util.Collections;
+import java.util.List;
+
 /**
- * 공간지도 내 표시되는 개별 객체 데이터 모델 (package: com.example.capston)
+ * 공간지도 내 표시되는 개별 객체 데이터 모델
  */
 public class SpatialNode {
 
@@ -38,11 +41,43 @@ public class SpatialNode {
     private final float radiusRatio;
     private final String observedTime;
     private final boolean isLatest;
+    private final String summary;
+    private final String actionRecommendation;
+    private final int assessmentId;
+    private final String snapshotFile;
+    private final int frameId;
+    private final int imageWidth;
+    private final int imageHeight;
+    private final List<GemmaAssessment.DetectedObject> detectedObjects;
+    /** 레이더 움직임 감지 마커 (구조 대상 후보, Gemma 마커와 다르게 그림) */
+    private boolean radar;
 
     public SpatialNode(String id, String title, NodeType type, RiskLevel riskLevel,
                        float mapX, float mapY, float posXMeter, float posYMeter,
                        float cameraDistM, float temperatureC, float radiusRatio,
                        String observedTime, boolean isLatest) {
+        this(id, title, type, riskLevel, mapX, mapY, posXMeter, posYMeter,
+                cameraDistM, temperatureC, radiusRatio, observedTime, isLatest,
+                "", "", -1, null, 0, 640, 480, Collections.emptyList());
+    }
+
+    public SpatialNode(String id, String title, NodeType type, RiskLevel riskLevel,
+                       float mapX, float mapY, float posXMeter, float posYMeter,
+                       float cameraDistM, float temperatureC, float radiusRatio,
+                       String observedTime, boolean isLatest,
+                       String summary, String actionRecommendation, int assessmentId) {
+        this(id, title, type, riskLevel, mapX, mapY, posXMeter, posYMeter,
+                cameraDistM, temperatureC, radiusRatio, observedTime, isLatest,
+                summary, actionRecommendation, assessmentId, null, 0, 640, 480, Collections.emptyList());
+    }
+
+    public SpatialNode(String id, String title, NodeType type, RiskLevel riskLevel,
+                       float mapX, float mapY, float posXMeter, float posYMeter,
+                       float cameraDistM, float temperatureC, float radiusRatio,
+                       String observedTime, boolean isLatest,
+                       String summary, String actionRecommendation, int assessmentId,
+                       String snapshotFile, int frameId, int imageWidth, int imageHeight,
+                       List<GemmaAssessment.DetectedObject> detectedObjects) {
         this.id = id;
         this.title = title;
         this.type = type;
@@ -56,6 +91,14 @@ public class SpatialNode {
         this.radiusRatio = radiusRatio;
         this.observedTime = observedTime;
         this.isLatest = isLatest;
+        this.summary = summary != null ? summary : "";
+        this.actionRecommendation = actionRecommendation != null ? actionRecommendation : "";
+        this.assessmentId = assessmentId;
+        this.snapshotFile = snapshotFile;
+        this.frameId = frameId;
+        this.imageWidth = imageWidth > 0 ? imageWidth : 640;
+        this.imageHeight = imageHeight > 0 ? imageHeight : 480;
+        this.detectedObjects = detectedObjects != null ? detectedObjects : Collections.emptyList();
     }
 
     public String getId() { return id; }
@@ -71,4 +114,14 @@ public class SpatialNode {
     public float getRadiusRatio() { return radiusRatio; }
     public String getObservedTime() { return observedTime; }
     public boolean isLatest() { return isLatest; }
+    public String getSummary() { return summary; }
+    public String getActionRecommendation() { return actionRecommendation; }
+    public int getAssessmentId() { return assessmentId; }
+    public String getSnapshotFile() { return snapshotFile; }
+    public int getFrameId() { return frameId; }
+    public int getImageWidth() { return imageWidth; }
+    public int getImageHeight() { return imageHeight; }
+    public List<GemmaAssessment.DetectedObject> getDetectedObjects() { return detectedObjects; }
+    public boolean isRadar() { return radar; }
+    public SpatialNode setRadar(boolean radar) { this.radar = radar; return this; }
 }

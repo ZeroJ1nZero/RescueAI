@@ -108,6 +108,11 @@ GitHub 저장소를 클론한 후, 본인의 담당 파트에 맞는 섹션과 �
 | `GET` | `/api/v1/missions/{id}/session-maps/{map_id}` | **[관제 UI용]** 이동 경로 + 레이더 점군 (세션 좌표, 진입 지점 원점 m) | `Authorization: Bearer <JWT>` |
 | `GET` | `/api/v1/missions/{id}/session-maps/{map_id}/alignment` | 건물 외곽선 정렬 정보 (현재 `unset`, 자리만) | `Authorization: Bearer <JWT>` |
 | `GET` | `/preview/session-map` | 세션 지도 웹 미리보기 (페이지에서 로그인) | 없음 (데이터는 API 인증) |
+| `GET` | `/api/v1/missions/{id}/live` | **[실시간 공간지도]** 건물 외곽선·세션·경로(위경도)·Gemma 마커 (층 레이어) | `Authorization: Bearer <JWT>` |
+| `PUT` | `/api/v1/missions/{id}/live/building` | 작전 대상 건물 외곽선·층수 등록 (앱이 VWorld/OSM에서 고른 것) | `Bearer` (2급 이상) |
+| `POST` | `/api/v1/missions/{id}/live/sessions/{sid}/alignment` | 외곽선 위 대원 위치·방향·층 찍기 | `Bearer` (2급 이상) |
+| `POST` | `/api/v1/missions/{id}/live/sessions/{sid}/floor` | 층 전환 | `Bearer` (2급 이상) |
+| `POST` | `/api/v1/missions/{id}/live/sessions[/{sid}/poses\|frames\|end]` | **[PC → 서버]** 실시간 경로·스냅샷 송신 | `X-Device-Id` / `X-Device-Key` |
 
 ---
 
@@ -133,6 +138,14 @@ python app/scripts/import_fire_vision_session.py E:/rescue-sessions/<session_id>
 * 탐지 좌표는 위치 데이터가 생기기 전까지 **프레임 픽셀값**입니다(실제 공간 좌표 아님).
 
 ---
+
+### 6.2.1 [PC → 서버] 실시간 공간지도
+
+카메라(Gemini 2) → PC(`edge/fire_vision`, Open3D 위치 추정) → 서버 → WebSocket → 앱. 서버는 경로를 세션 원본 좌표(m)로 저장하고, 현장책임자가 찍은 외곽선 정렬(`live_alignments`)로 위경도를 계산해 방송합니다. 스냅샷은 Save-First 저장 후 서버 안의 Gemma 작업자가 최신 것부터 분석해 깊이로 마커 위치(m)를 만듭니다.
+* 새 테이블(`mission_building_outlines`, `live_sessions`, `live_trajectory_points`, `live_alignments`, `live_floor_events`, `live_frames`)은 `python app/scripts/init_db.py`로 생깁니다 (기존 데이터는 그대로).
+* `.env`: `GEMMA_API_URL`, `GEMMA_MODEL_NAME`. 선택: `LIVE_DATA_DIR`(스냅샷 깊이 점 저장, 기본 `data/live`), `LIVE_FLOOR_HINT_DZ_M`(층 전환 알림 높이, 기본 2.0), `LIVE_GEMMA_KEEP_ALIVE`(기본 30m).
+* 카메라 없이 시험: `python app/scripts/simulate_live_session.py --server http://127.0.0.1:8000 --mission 1 --image <사진>`
+* 규격: [`docs/api_specification.md` 10장](../docs/api_specification.md#10-실시간-공간지도-건물-외곽선-위-경로gemma-마커-층-레이어)
 
 ### 6.3 [관제 계층] 실시간 WebSocket API
 

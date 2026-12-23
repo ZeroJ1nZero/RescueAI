@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import hashlib
 import logging
+import os
 from pathlib import Path
 import queue
 import threading
@@ -17,7 +18,7 @@ from .geometry import Synchronizer
 from .io import StatusLED
 from .runtime import inspect_runtime
 from .sources import make_source
-from .storage import Exporter, RawRecorder, StorageGuard, strict_json
+from .storage import Exporter, LiveOnlyRecorder, RawRecorder, StorageGuard, strict_json
 from .types import Capture
 
 
@@ -27,7 +28,10 @@ class SessionController:
         self.config=config
         self.source_factory=source_factory
         self.pipeline_factory=pipeline_factory
-        self.recorder_factory=recorder_factory
+        save_raw=config["storage"].get("save_raw",True)
+        if not isinstance(save_raw,bool): raise ValueError("storage.save_raw must be true or false")
+        self.save_raw=save_raw
+        self.recorder_factory=recorder_factory if save_raw else LiveOnlyRecorder
         self.led=led or StatusLED()
         self.lock=threading.RLock()
         self.state="ERROR"
@@ -63,6 +67,14 @@ class SessionController:
                 source.open()
                 pipeline=self.pipeline_factory(self.config,source.calibration,source.metadata)
                 self.features=pipeline.features
+                if (self.config.get("live") or {}).get("enabled"):
+                    from .live import make_transport
+                    make_transport(self.config["live"])  # fail at prepare, not mid-session
+                if (self.config.get("radar") or {}).get("enabled"):
+                    if not (self.config.get("live") or {}).get("enabled"):
+                        raise ValueError("radar.enabled requires live.enabled (radar detections go to the server)")
+                    from .radar import check_settings
+                    check_settings(self.config["radar"])
                 self.error=None
                 self._state("READY")
             except Exception as exc:
@@ -90,6 +102,8 @@ class SessionController:
             self.error=None
             if hasattr(self,"stop_requested"): del self.stop_requested
             self.result=None
+            self.live=None
+            self.radar=None
             self._state("RECORDING")
             self.thread=threading.Thread(target=self._run,name="spatial-session",daemon=False)
             self.thread.start()
@@ -120,8 +134,12 @@ class SessionController:
         return self.state
 
     def status(self):
+        live=getattr(self,"live",None)
+        radar=getattr(self,"radar",None)
         return {"state":self.state,"error":self.error,"session_directory":str(self.session_directory) if self.session_directory else None,
-                "health":self.health.snapshot(),"features":getattr(self,"features",{})}
+                "health":self.health.snapshot(),"features":getattr(self,"features",{}),
+                "live":live.status() if live is not None else None,
+                "radar":radar.status() if radar is not None else None}
 
     def close(self):
         self.request_shutdown()
@@ -144,6 +162,10 @@ class SessionController:
         error_lock=threading.Lock()
         source=None
         workers=[]
+        uplink=None
+        radar=None
+        preview=None
+        camera=None
         final_started=time.monotonic()
 
         def fail(exc):
@@ -166,6 +188,32 @@ class SessionController:
                     raise ValueError("replay output cannot overwrite input")
             pipeline=self.pipeline_factory(self.config,calibration,metadata)
             self.features=pipeline.features
+            if os.environ.get("RESCUEAI_PREVIEW_DIR"):
+                from .preview import PreviewPublisher
+                preview=PreviewPublisher(os.environ["RESCUEAI_PREVIEW_DIR"],calibration,lambda:{
+                    "state":self.state,"radar":self.radar.status() if self.radar is not None else None,
+                    "live":self.live.status() if self.live is not None else None}).start()
+            live_config=self.config.get("live") or {}
+            if live_config.get("enabled"):
+                # Server uplink is best effort: it never blocks or fails the recording.
+                from .live import LiveUplink, spool_directory
+                radar_config=self.config.get("radar") or {}
+                uplink=LiveUplink(dict(live_config,pose_backend=self.config.get("pose",{}).get("backend"),
+                                       radar_offset_m=radar_config.get("offset_m")),
+                                  self.session_directory.name,
+                                  spool_dir=spool_directory(self.config,self.session_directory.name)).start()
+                pipeline.registered_points_stride=uplink.stride
+                if float(live_config.get("camera_hz") or 0)>0:
+                    from .camera_stream import CameraStream
+                    camera=CameraStream(live_config).start()
+                self.live=uplink
+                if radar_config.get("enabled"):
+                    # Radar runs beside the camera pipeline; a radar failure only stops radar detections.
+                    from .radar import RadarReceiver
+                    radar=RadarReceiver(radar_config,uplink.offer_radar)
+                    if preview is not None: radar.on_frame=preview.offer_radar
+                    radar.start()
+                    self.radar=radar
 
             def analyze():
                 epoch=-1
@@ -178,7 +226,12 @@ class SessionController:
                             pipeline.pose_estimator.reset()
                             pipeline.sync.last.clear()
                             epoch=new_epoch
+                        if preview is not None and capture.color is not None: preview.offer_color(capture.color.data,ci)
+                        if camera is not None and capture.color is not None: camera.offer(capture.color.data,ci)
                         result=pipeline.process(capture,ci,di,pair)
+                        if uplink is not None:
+                            try: uplink.offer(result,capture.color.data if capture.color is not None else None,ci)
+                            except Exception: logging.exception("live uplink offer failed")
                         result["pair_recorded"]=True
                         result["inference_executed"]=bool(pipeline.detector.feature["status"]=="success" and ci>=0 and ci%pipeline.detector.interval==0)
                         self.health.analysis(result)
@@ -257,7 +310,7 @@ class SessionController:
                                 if len(pending)>4: resolve(*pending.popleft())
                         raw_q.task_done()
                         self.health.queues(raw=raw_q.qsize(),ai=ai_q.qsize(),result=result_q.qsize())
-                    self.health.add("hdf5_file_bytes_before_finalize",recorder.path.stat().st_size)
+                    if self.save_raw: self.health.add("hdf5_file_bytes_before_finalize",recorder.path.stat().st_size)
                 except Exception as exc:
                     fail(exc)
                     writer_failed.set()
@@ -288,11 +341,17 @@ class SessionController:
                 with self.lock:
                     if self.state=="RECORDING": self._state("FINALIZING")
                 for worker in workers: worker.join()
+                if radar is not None: radar.stop()
+                if uplink is not None: uplink.close()
             if errors: raise RuntimeError(errors[0])
             self.guard.check()
             metrics=self.health.snapshot(time.monotonic()-final_started)
-            self.result=Exporter(self.session_directory,self.config).finalize(metadata,pipeline.features,metrics,final_started)
-            logging.info("result_ready=%s finalization_total_s=%.6f",self.session_directory/"map.json",time.monotonic()-final_started)
+            if self.save_raw:
+                self.result=Exporter(self.session_directory,self.config).finalize(metadata,pipeline.features,metrics,final_started)
+                logging.info("result_ready=%s finalization_total_s=%.6f",self.session_directory/"map.json",time.monotonic()-final_started)
+            else:
+                (self.session_directory/"live_only.json").write_text(strict_json({"saved_raw":False,"health":metrics}),encoding="utf-8")
+                logging.info("live_only: raw data not saved, finalization_total_s=%.6f",time.monotonic()-final_started)
             with self.lock: self._state("DONE")
         except Exception as exc:
             self.stop_event.set()
@@ -308,6 +367,10 @@ class SessionController:
             except OSError: logging.error("unable to persist failure record")
             with self.lock: self._state("ERROR")
         finally:
+            if preview is not None: preview.stop()
+            if camera is not None: camera.stop()
+            if radar is not None: radar.stop()
+            if uplink is not None: uplink.close()
             if source is not None:
                 try: source.close()
                 except Exception: logging.exception("source close failed")

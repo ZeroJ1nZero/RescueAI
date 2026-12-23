@@ -63,10 +63,10 @@ def init_database() -> None:
         with engine.connect() as conn:
             # buildings.latitude, longitude
             conn.execute(pymysql.converters.escape_string if False else __import__("sqlalchemy").text(
-                "ALTER TABLE buildings ADD COLUMN IF NOT EXISTS latitude FLOAT NULL;"
+                "ALTER TABLE buildings ADD COLUMN IF NOT EXISTS latitude DOUBLE NULL;"
             ))
             conn.execute(__import__("sqlalchemy").text(
-                "ALTER TABLE buildings ADD COLUMN IF NOT EXISTS longitude FLOAT NULL;"
+                "ALTER TABLE buildings ADD COLUMN IF NOT EXISTS longitude DOUBLE NULL;"
             ))
             # spatial_maps 2D 평면도 컬럼
             conn.execute(__import__("sqlalchemy").text(
@@ -78,6 +78,14 @@ def init_database() -> None:
             conn.execute(__import__("sqlalchemy").text(
                 "ALTER TABLE spatial_maps ADD COLUMN IF NOT EXISTS height_meter FLOAT NULL;"
             ))
+            # 위경도는 배정밀도(DOUBLE): FLOAT(단정밀도, 유효숫자 7자리)는 37.5665 / 126.978처럼 잘려 약 10 m 어긋남
+            for table, cols in (("buildings", ("latitude", "longitude")),
+                                ("session_map_alignments", ("entry_latitude", "entry_longitude")),
+                                ("live_alignments", ("entry_latitude", "entry_longitude",
+                                                     "input_latitude", "input_longitude"))):
+                for col in cols:
+                    null = "NULL" if table in ("buildings", "session_map_alignments") else "NOT NULL"
+                    conn.execute(__import__("sqlalchemy").text(f"ALTER TABLE {table} MODIFY {col} DOUBLE {null};"))
             conn.commit()
             print("   -> 기존 테이블 2D 지도 연동 컬럼 마이그레이션 완료.")
     except Exception as e:

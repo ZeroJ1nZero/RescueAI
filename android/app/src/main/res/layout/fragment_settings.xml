@@ -36,10 +36,77 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- 현장지휘관 건물 및 진입지점/방향 설정 요약 카드 -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="4dp"
+            android:text="현장지휘관 건물 · 진입 설정"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card_surface"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/tv_settings_building_summary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="건물: 서버 정보 불러오는 중"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_settings_entry_summary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="진입지점: -"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_open_building_setup"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/accent_blue_bg"
+                    android:text="건물 설정"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btn_open_entry_setup"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/accent_blue"
+                    android:text="진입지점·방향 지정"
+                    android:textColor="#090D16"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
             android:text="지도 표시 설정"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
@@ -107,6 +174,59 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
+            android:text="필터"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card_surface"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="12dp">
+
+            <TextView style="@style/FilterLabel" android:text="위험도" />
+            <RadioGroup
+                android:id="@+id/rg_risk"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <RadioButton android:id="@+id/rb_risk_all" style="@style/FilterChip" android:checked="true" android:text="전체" />
+                <RadioButton android:id="@+id/rb_risk_critical" style="@style/FilterChip" android:text="긴급" />
+                <RadioButton android:id="@+id/rb_risk_warning" style="@style/FilterChip" android:text="주의" />
+            </RadioGroup>
+
+            <TextView style="@style/FilterLabel" android:text="물체 종류" />
+            <RadioGroup
+                android:id="@+id/rg_type"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <RadioButton android:id="@+id/rb_type_all" style="@style/FilterChip" android:checked="true" android:text="전체" />
+                <RadioButton android:id="@+id/rb_type_person" style="@style/FilterChip" android:text="사람" />
+                <RadioButton android:id="@+id/rb_type_fire" style="@style/FilterChip" android:text="화재" />
+                <RadioButton android:id="@+id/rb_type_obstacle" style="@style/FilterChip" android:text="장애물" />
+            </RadioGroup>
+
+            <TextView style="@style/FilterLabel" android:text="시간" />
+            <RadioGroup
+                android:id="@+id/rg_time"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <RadioButton android:id="@+id/rb_time_latest" style="@style/FilterChip" android:checked="true" android:text="최신만" />
+                <RadioButton android:id="@+id/rb_time_all" style="@style/FilterChip" android:text="전체 기록" />
+            </RadioGroup>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
             android:text="표시 옵션"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
@@ -157,7 +277,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="16dp"
             android:orientation="horizontal">
 
             <Button
@@ -179,6 +299,65 @@
                 android:backgroundTint="@color/bg_surface_elevated"
                 android:text="기본값 복원"
                 android:textColor="@color/text_primary" />
+        </LinearLayout>
+
+        <!-- 서버 연결 -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="서버 연결"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_card_surface"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/tv_db_stats"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="서버 상태 확인 중..."
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/et_server_url"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:hint="http://10.0.2.2:8000"
+                    android:importantForAutofill="no"
+                    android:inputType="textUri"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btn_server_apply"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="8dp"
+                    android:backgroundTint="@color/accent_blue_bg"
+                    android:text="적용"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

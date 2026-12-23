@@ -16,6 +16,61 @@
 
 RescueAI의 `edge/fire_vision/`에 있는 독립 Python 프로젝트다. Jetson 보드 환경을 점검하고 RGB-D/IMU 공간 인지 실험을 준비한다. 서버(`server/`)의 코드·`requirements.txt`·가상환경과 분리해 설치하며, 서버 코드를 import하지 않는다. 아래 명령은 이 디렉터리에서 실행한다. **Gemini 2는 Orbbec 깊이 카메라**이며, Google Gemini API를 뜻하지 않는다.
 
+## 실시간 공간지도 (PC)
+
+카메라를 들고 걷는 동안 PC가 위치를 추정해 서버로 보내고, 서버가 Gemma 마커와 함께 안드로이드 외곽선 지도에 실시간으로 표시한다.
+녹화(session.h5 + map.json)는 기존과 같고, 서버 송신은 실패해도 녹화를 멈추지 않는다. 서버·앱 규격은 [`docs/api_specification.md` 10장](../../docs/api_specification.md#10-실시간-공간지도-건물-외곽선-위-경로gemma-마커-층-레이어).
+
+```powershell
+# 이 디렉터리에서, 최초 1회 (Python 3.14 venv 가능: open3d 0.20.0 Windows wheel)
+.\.venv\Scripts\python.exe -m pip install -e ".[spatial,odometry,camera]"
+# 서버가 켜져 있고 작전(기본 1)이 ACTIVE·장비 EDGE-CAM-01이어야 함. 서버 주소·작전은 configs/spatial-pc-live.json의 live
+.\.venv\Scripts\fire-vision.exe spatial serve --config configs/spatial-pc-live.json
+#   start → 녹화·송신 시작, stop → 종료, status → 상태(live.connected, poses_sent, frames_sent, last_error)
+# 이미 녹화한 세션을 다시 계산해 보내기 (--realtime: 녹화 속도대로, 실제 카메라처럼 밀린 프레임은 분석에서 빠짐)
+.\.venv\Scripts\fire-vision.exe spatial replay --realtime --config configs/spatial-pc-live.json results/pc-sessions/<세션>/session.h5
+```
+
+- 앱 지도 확인용 replay(임의 외곽선 등록·진입점 정렬·층 전환·위치 추정 결과 보고까지): `server/app/scripts/replay_session_live.py`.
+- 위치 추정 입력의 깊이는 한 칸 구멍을 메운다(`analysis.fill_splat_holes`). Gemini 2 깊이(640×400)를 컬러(640×480)로 옮기면 점 격자(약 35 %)만 남아
+  Open3D가 매 프레임 실패했다(12-13 실제 세션 0 %). 메운 뒤 같은 세션 99 %. 저장하는 정렬 깊이·물체 위치는 메우지 않은 측정값 그대로다.
+- 이 PC에서 lzf 압축으로 녹화하면서 위치 추정하면 쓰기가 30 fps를 못 따라가 분석이 초당 1프레임 아래로 떨어진다(replay 측정). 압축을 끄면 초당 4~7프레임.
+
+- 위치 추정: Open3D tensor RGB-D odometry(`pose.open3d_method=tensor`), 절반 해상도(`odometry_scale=0.5`), 직전 움직임을 초기값으로(`motion_prior`).
+  이 PC(합성 640×480, 왜곡 있는 컬러)에서 전처리 포함 약 8 Hz, 한 프레임 30 cm 이동·6° 회전까지 추적(`tests/test_spatial_live.py`). 실제 카메라로 걸으며 확인한 값은 아직 없다.
+- 짧은 추적 실패(최대 `bridge_failures`=5 프레임)는 같은 submap을 이어 간다. 그보다 길면 새 submap이 되고 앱에서 위치·방향을 다시 찍는다.
+- 위치 추정은 loop closure가 없어 오래 걸을수록 오차가 쌓인다(범위 밖).
+- 송신: `fire_vision/spatial/live.py`. 네트워크는 `HttpTransport` 한 곳에서만 다루므로 보드로 옮길 때 이 부분만 바꾼다.
+- 장비 키: `live.device_key`(개발용 시드 키) 대신 환경변수 `RESCUE_EDGE_DEVICE_KEY`를 쓰면 그 값이 우선한다.
+- 카메라 없이 송신만 확인: `configs/spatial-synthetic-live.json` (합성 자세, 실측 아님).
+
+## 레이더 감지 마커 시연 (Jetson)
+
+연기로 카메라가 가려져도 TI IWR6843LEVM 레이더가 움직임(흔드는 손)을 잡으면 앱 지도에 "레이더 감지" 마커가 뜬다.
+의도: [`docs/intent/레이더_실시간_마커_시연.md`](../../docs/intent/레이더_실시간_마커_시연.md), 규격: [`docs/api_specification.md` 10.8](../../docs/api_specification.md).
+
+```bash
+# Jetson, 이 디렉터리에서 (venv는 보드 설치 안내대로)
+.venv/bin/python -m pip install -e ".[spatial,camera,radar]"
+ls /dev/ttyUSB*            # CP2105 두 포트: 보통 낮은 번호가 설정(Enhanced), 높은 번호가 데이터(Standard)
+sudo usermod -aG dialout $USER   # 시리얼 권한 (다시 로그인)
+# configs/spatial-jetson-radar-demo.json: live.server_url(서버 노트북 IP), radar.cli_port/data_port 확인
+.venv/bin/fire-vision spatial radar-check --config configs/spatial-jetson-radar-demo.json --duration 20
+#   2초마다 {"radar": {frames, points, detections ...}}, 손을 흔들면 {"detection": {range_m, azimuth_deg ...}}
+.venv/bin/fire-vision spatial serve --config configs/spatial-jetson-radar-demo.json
+#   start → 녹화·송신·레이더 시작 / status → "radar"(frames, detections, last_error)와 "live"(radar_sent) / stop
+```
+
+- 레이더 설정: `configs/radar/iwr6843_3d.cfg` (mmWave SDK 3.5 OOB, `clutterRemoval` 켬 → 움직이는 점만, 약 35 cm 안은 걸러짐, 10 fps).
+- 감지: 최근 0.35초(3~4프레임) 점 중 0.5 m 안에 모인 무리가 3점·2프레임 이상이면 사람 후보 (`fire_vision/spatial/radar.py`, `radar.*` 설정으로 조정).
+  사람·물체 구분, 쓰러져 움직이지 않는 사람, 호흡 감지는 하지 않는다.
+- 위치: 레이더 점 → 카메라 좌표(`radar.offset_m` = 카메라 기준 레이더 위치 오른쪽·앞·위, 기본 아래 5 cm) → 최근 추적된 카메라 자세로 세션 좌표.
+  시연 장치는 움직이지 않으므로 `pose.backend: "static"`(항상 원점)을 쓴다. 연기로 깊이가 망가져도 마커 위치가 유지된다.
+- 송신: 감지는 디스크 버퍼를 거쳐 **바로** 보낸다(송신 스레드를 깨움, 스냅샷보다 먼저). 레이더가 빠지거나 오류가 나도 녹화는 계속되고 2초마다 다시 연결한다.
+- 레이더 데이터의 SSD 녹화(`session.h5` v1.1.0)는 하지 않는다 (서버 `raw_telemetry_logs`에만 남음).
+- 레이더·보드 없이 서버·앱 흐름만 확인: `server/app/scripts/simulate_radar_demo.py`.
+- Windows PC에서 레이더 확인: 위 `radar-check`를 `cli_port: COM9`, `data_port: COM10`인 설정으로 실행 (12-21 실제 보드: 10 fps 수신, 불량 패킷 0).
+
 ## 보드에서 시작하기
 
 SSD로 옮겨 실행하려면 [SSD 실행 안내](docs/ssd-transfer.md)와 [명령 모음 스크립트](scripts/jetson-setup.sh)를 사용한다. 기본 실행은 보드 조회이며 설치는 단계별 명령으로 선택한다.

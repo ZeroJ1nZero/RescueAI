@@ -282,6 +282,27 @@ class RawRecorder:
             self.h5.close()
 
 
+class LiveOnlyRecorder:
+    """storage.save_raw=false: same interface as RawRecorder, but keeps nothing (live view only).
+
+    Only frame indices are counted, because pairing and the live uplink refer to frames by index.
+    The session cannot be replayed or exported afterwards.
+    """
+    def __init__(self, directory, metadata, calibration, config):
+        self.color = self.depth = 0
+
+    def append(self, capture):
+        ci = di = None
+        if capture.color is not None: ci, self.color = self.color, self.color + 1
+        if capture.depth is not None: di, self.depth = self.depth, self.depth + 1
+        return ci, di
+
+    def event(self, event): pass
+    def pair(self, pair): pass
+    def analysis(self, result): pass
+    def close(self): pass
+
+
 class MapBuilder:
     """Rebuild all map coordinates from final poses, retaining submap identity."""
     def build(self, h5):

@@ -80,43 +80,81 @@ public class ApiModels {
         public int assessmentId;
     }
 
+    /** GET /missions/{id}/map-state (server schemas/telemetry.py MapMissionStateResponse) */
     public static class MapStateResponse {
-        @SerializedName("mission_id")
-        public int missionId;
-
-        @SerializedName("building_name")
-        public String buildingName;
-
-        @SerializedName("markers")
-        public List<PoiMarkerDto> markers;
+        @SerializedName("mission_id") public int missionId;
+        public String title;
+        public String status;
+        @SerializedName("building_id") public int buildingId;
+        @SerializedName("device_id") public String deviceId;
+        @SerializedName("current_location") public Coord currentLocation;
+        @SerializedName("current_yaw") public Double currentYaw;
+        public List<Coord> trajectory;
+        @SerializedName("active_markers") public List<MapMarker> activeMarkers;
     }
 
-    public static class PoiMarkerDto {
-        @SerializedName("marker_id")
-        public String markerId;
+    public static class Coord {
+        public double x;
+        public double y;
+        public double z;
+    }
 
-        @SerializedName("poi_type")
-        public String poiType;
+    /**
+     * Gemma 마커 — map-state active_markers 와 WebSocket AI_MARKER_ALERT 공통 형식 (server services/markers.py).
+     * 실시간 세션 마커는 floor·live_session_id·map_position(세션 좌표 m, submap)이 더 붙어 온다.
+     */
+    public static class MapMarker {
+        @SerializedName("assessment_id") public int assessmentId;
+        @SerializedName("mission_id") public int missionId;
+        public long timestamp;
+        @SerializedName("frame_id") public Integer frameId;
+        @SerializedName("hazard_level") public String hazardLevel;
+        @SerializedName("poi_type") public String poiType;
+        public String title;
+        public String summary;
+        @SerializedName("action_recommendation") public String actionRecommendation;
+        public Coord coord;
+        @SerializedName("snapshot_url") public String snapshotUrl;
+        @SerializedName("detected_objects") public List<LiveMapModels.DetectedObject> detectedObjects;
+        @SerializedName("live_session_id") public Integer liveSessionId;
+        public Integer floor;
+        @SerializedName("map_position") public MapPosition mapPosition;
+        /** 마커를 만든 센서: gemma(사진 분석, 기본) / radar(레이더 움직임 감지) */
+        public String source;
+        /** source=radar일 때만: 감지 횟수·거리 (GET /live, WebSocket) */
+        public RadarInfo radar;
+        /** GET /live: 고정 장치 세션에서 한동안 다시 보이지 않은 마커 ('최신만'에서 숨김) */
+        public boolean stale;
 
-        @SerializedName("hazard_level")
-        public String hazardLevel;
+        public boolean isRadar() { return MARKER_SOURCE_RADAR.equals(source); }
+    }
 
-        @SerializedName("situation_summary")
-        public String situationSummary;
+    public static final String MARKER_SOURCE_RADAR = "radar";
 
-        @SerializedName("coord_x")
-        public float coordX;
+    public static class RadarInfo {
+        public Integer hits;
+        @SerializedName("range_m") public Double rangeM;
+        @SerializedName("azimuth_deg") public Double azimuthDeg;
+        @SerializedName("num_points") public Integer numPoints;
+        @SerializedName("last_timestamp") public Long lastTimestamp;
+    }
 
-        @SerializedName("coord_y")
-        public float coordY;
+    public static class MapPosition {
+        public double x;
+        public double y;
+        public double z;
+        @SerializedName("submap_id") public Integer submapId;
+        /** object_depth(물체 깊이로 계산) / camera_position(카메라 위치) */
+        public String source;
+        @SerializedName("range_m") public Double rangeM;
+    }
 
-        @SerializedName("distance_m")
-        public float distanceM;
-
-        @SerializedName("ambient_temp")
-        public float ambientTemp;
-
-        @SerializedName("observed_at")
-        public String observedAt;
+    /** GET /missions/active */
+    public static class MissionDto {
+        @SerializedName("mission_id") public int missionId;
+        public String title;
+        public String status;
+        @SerializedName("building_id") public int buildingId;
+        @SerializedName("device_id") public String deviceId;
     }
 }

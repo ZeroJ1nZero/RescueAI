@@ -1,0 +1,74 @@
+
+package com.example.rescueai;
+
+import com.google.gson.annotations.SerializedName;
+import java.util.List;
+
+public class GemmaAssessment {
+
+    @SerializedName("assessment_id")
+    public int assessmentId;
+
+    @SerializedName("session_key")
+    public String sessionKey;
+
+    @SerializedName("frame_id")
+    public int frameId;
+
+    public long timestamp;
+
+    @SerializedName("device_id")
+    public String deviceId;
+
+    @SerializedName("hazard_level")
+    public String hazardLevel;
+
+    @SerializedName("poi_type")
+    public String poiType;
+
+    @SerializedName("human_detected")
+    public boolean humanDetected;
+
+    public String title;
+
+    @SerializedName("situation_summary")
+    public String situationSummary;
+
+    @SerializedName("human_status")
+    public String humanStatus;
+
+    @SerializedName("action_recommendation")
+    public String actionRecommendation;
+
+    public Coord coord;
+
+    @SerializedName("image_size")
+    public int[] imageSize;
+
+    @SerializedName("detected_objects")
+    public List<DetectedObject> detectedObjects;
+
+    public double confidence;
+
+    @SerializedName("snapshot_file")
+    public String snapshotFile;
+
+    public String model;
+
+    public static class Coord {
+        public float x;
+        public float y;
+        public float z;
+        public String unit;
+    }
+
+    public static class DetectedObject {
+        @SerializedName("class")
+        public String objectClass;
+
+        @SerializedName("screen_box")
+        public float[] screenBox;
+
+        public String description;
+    }
+}

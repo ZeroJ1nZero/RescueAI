@@ -164,3 +164,36 @@ def test_record_replay_preserves_all_raw_streams(tmp_path):
     with Reader(second.session_directory/"map.json") as r:
         assert r.manifest["result_revision"]==2
         assert len(r.h5["sync/pairs"])==5
+
+
+def test_live_only_session_sends_the_same_data_but_saves_no_raw(tmp_path, monkeypatch):
+    from fire_vision.spatial import live
+    from test_spatial_live import FakeTransport
+    sent={}
+    for save_raw in (True,False):
+        t=FakeTransport()
+        monkeypatch.setattr(live,"make_transport",lambda cfg,t=t:t)
+        cfg=config(tmp_path/str(save_raw))
+        cfg["source"].update(frames=30,fps=15,width=32,height=24)
+        cfg["queues"]={"raw":32,"ai":32,"result":8,"raw_timeout_s":2}
+        cfg["storage"]["save_raw"]=save_raw
+        cfg["live"]={"enabled":True,"pose_hz":10,"frame_interval_s":1.0,"batch_interval_s":.05,"points_stride":4}
+        c=SessionController(cfg)
+        c.prepare()
+        for _ in range(1 if save_raw else 2):  # a live-only session can be started again
+            t.calls.clear() if hasattr(t,"calls") else None
+            assert c.start(); c.wait(20)
+            assert c.state=="DONE",c.error
+        assert c.status()["health"]["raw_dropped"]==0
+        sent[save_raw]=([p["position"] for b in t.bodies("/poses") for p in b["poses"] if p["status"]=="tracked"],
+                        [(f["frame_index"],f["points"]["shape"]) for f in t.bodies("/frames")])
+        assert (c.session_directory/"session.h5").exists() is save_raw
+    assert sent[True]==sent[False] and all(sent[False])
+    files=[p for p in (tmp_path/"False").rglob("*") if p.is_file()]
+    assert {p.name for p in files if p.parent.name!="live-spool"}>={"live_only.json"}
+    assert not [p for p in files if ".h5" in p.name] and sum(p.stat().st_size for p in files)<20000
+
+
+def test_save_raw_must_be_boolean(tmp_path):
+    cfg=config(tmp_path); cfg["storage"]["save_raw"]="false"
+    with pytest.raises(ValueError): SessionController(cfg)

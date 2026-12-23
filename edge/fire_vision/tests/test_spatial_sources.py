@@ -205,3 +205,25 @@ def test_synthetic_pose_roundtrip_is_only_enabled_for_synthetic_origin(tmp_path)
     depth=[c for c in frames if c.depth is not None]
     assert len(depth)==3
     np.testing.assert_array_equal(depth[1].synthetic_pose,poses[1])
+
+
+def test_replay_speed_scales_recorded_pacing(monkeypatch):
+    """--speed 0.5 doubles the wait between frames, so slow odometry skips fewer of them."""
+    import threading
+    from fire_vision.spatial import sources as module
+
+    class Stop(threading.Event):
+        waited = 0.0
+        def wait(self, timeout=None):
+            Stop.waited = max(Stop.waited, timeout)
+            return False
+
+    streams = {"color": {"host": [0, 1_000_000_000], "n": 2}}
+    monkeypatch.setattr(module.ReplaySource, "_streams", lambda self: streams)
+    monkeypatch.setattr(module.ReplaySource, "_sample", staticmethod(lambda stream, s, index: index))
+    for speed, expected in ((1.0, 1.0), (0.5, 2.0)):
+        Stop.waited = 0.0
+        source = module.ReplaySource("unused.h5", {"source": {"realtime": True, "speed": speed}})
+        source.metadata = {"synthetic": False}
+        assert len(list(source.captures(Stop()))) == 2
+        assert abs(Stop.waited - expected) < 0.1
