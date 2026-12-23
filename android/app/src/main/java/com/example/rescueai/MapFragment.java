@@ -73,6 +73,7 @@ public class MapFragment extends Fragment {
     private TextView tvCardLocation;
     private TextView tvCardRiskTime;
     private TextView tvCardSummary;
+    private TextView btnCardResolve;
     private ImageView ivCardSnapshot;
 
     private LinearLayout gemmaMarkerList;
@@ -145,6 +146,8 @@ public class MapFragment extends Fragment {
         tvCardLocation = view.findViewById(R.id.tv_card_location);
         tvCardRiskTime = view.findViewById(R.id.tv_card_risk_time);
         tvCardSummary = view.findViewById(R.id.tv_card_summary);
+        btnCardResolve = view.findViewById(R.id.btn_card_resolve);
+        btnCardResolve.setOnClickListener(v -> confirmResolve(lastDisplayedNode));
         ivCardSnapshot = view.findViewById(R.id.iv_card_snapshot);
         gemmaMarkerList = view.findViewById(R.id.gemma_marker_list);
         cardBottomDetail = view.findViewById(R.id.card_bottom_detail);
@@ -388,6 +391,7 @@ public class MapFragment extends Fragment {
                             case "FLOOR_CHANGED":
                             case "TRACKING_STATE":
                             case "BUILDING_UPDATED":
+                            case "MARKER_RESOLVED":
                                 scheduleRefresh();
                                 break;
                             default:
@@ -468,6 +472,7 @@ public class MapFragment extends Fragment {
 
     private void showEmptyCard() {
         lastDisplayedNode = null;
+        btnCardResolve.setVisibility(View.GONE);
         badgeCardContainer.setBackgroundColor(requireContext().getColor(R.color.camera_cyan));
         tvCardBadge.setText("-");
         tvCardTitle.setText("표시 중인 마커 없음");
@@ -517,9 +522,41 @@ public class MapFragment extends Fragment {
         }
     }
 
+    /** 구조(처리)한 대상을 지도에서 지움. 실수로 누른 것을 막으려고 한 번 묻는다 */
+    private void confirmResolve(SpatialNode node) {
+        if (node == null || node.getAssessmentId() <= 0 || getContext() == null) return;
+        final int mid = missionId;
+        final int aid = node.getAssessmentId();
+        final String action = resolveLabel(node);
+        new AlertDialog.Builder(requireContext())
+                .setTitle(action)
+                .setMessage(node.getId() + " 마커를 지도에서 지울까요?\n서버 기록은 남습니다.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton(action, (d, w) -> api.resolveMarker(bearer(), mid, aid, false).enqueue(new Callback<JsonObject>() {
+                    @Override
+                    public void onResponse(@NonNull Call<JsonObject> c, @NonNull Response<JsonObject> r) {
+                        if (destroyed) return;
+                        toast(r.isSuccessful() ? action + ": 지도에서 지웠습니다" : "지우지 못했습니다 (HTTP " + r.code() + ")");
+                        if (r.isSuccessful()) fetchAll();
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<JsonObject> c, @NonNull Throwable t) {
+                        if (!destroyed) toast("지우지 못했습니다: 서버 연결 실패");
+                    }
+                }))
+                .show();
+    }
+
+    private static String resolveLabel(SpatialNode node) {
+        return node.isRadar() || node.getType() == SpatialNode.NodeType.RESCUE_TARGET ? "구조 완료" : "처리 완료";
+    }
+
     private void updateBottomDetailCard(SpatialNode node) {
         if (node == null || getContext() == null) return;
         lastDisplayedNode = node;
+        btnCardResolve.setVisibility(node.getAssessmentId() > 0 ? View.VISIBLE : View.GONE);
+        btnCardResolve.setText(resolveLabel(node));
 
         if (node.isRadar()) {
             badgeCardContainer.setBackgroundColor(RADAR_COLOR);

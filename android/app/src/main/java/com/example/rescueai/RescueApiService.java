@@ -28,7 +28,7 @@ public interface RescueApiService {
             @Header("X-Terminal-Id") String terminalId
     );
 
-    @GET("/api/v1/missions/{id}/map-state")
+    @GET("/api/v1/missions/{id}/map-state?current_only=true")
     Call<ApiModels.MapStateResponse> getMapState(
             @Header("Authorization") String bearerToken,
             @Path("id") int missionId
@@ -47,7 +47,7 @@ public interface RescueApiService {
     );
 
     /** 실시간 공간지도 (명세 10.4.4). null 쿼리는 보내지 않음: floor=그 층만, since_seq=끊긴 구간 보충 */
-    @GET("/api/v1/missions/{id}/live")
+    @GET("/api/v1/missions/{id}/live?current_only=true")
     Call<LiveMapModels.LiveState> getLiveState(
             @Header("Authorization") String bearerToken,
             @Path("id") int missionId,
@@ -71,6 +71,15 @@ public interface RescueApiService {
             @Path("id") int missionId,
             @Path("sid") int sessionId,
             @Body LiveMapModels.AlignmentIn body
+    );
+
+    /** 구조 완료: 그 마커와 주변의 같은 종류 마커를 지도에서 숨김 (서버 기록은 남음) */
+    @POST("/api/v1/missions/{id}/live/markers/{aid}/resolve")
+    Call<JsonObject> resolveMarker(
+            @Header("Authorization") String bearerToken,
+            @Path("id") int missionId,
+            @Path("aid") int assessmentId,
+            @Query("undo") boolean undo
     );
 
     /** [현장 설정 3] 층 바꾸기 — 대원 무전 보고 후 (명세 10.4.3) */

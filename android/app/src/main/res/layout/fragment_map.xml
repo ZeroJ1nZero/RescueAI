@@ -414,6 +414,21 @@
                 android:text=""
                 android:textColor="@color/text_muted"
                 android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btn_card_resolve"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_card_mode_active"
+                android:minHeight="40dp"
+                android:gravity="center"
+                android:paddingHorizontal="16dp"
+                android:text="구조 완료"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
 
         <ImageView

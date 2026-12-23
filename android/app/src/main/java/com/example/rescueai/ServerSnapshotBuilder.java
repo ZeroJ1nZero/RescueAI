@@ -101,6 +101,7 @@ public final class ServerSnapshotBuilder {
             boolean sameSubmap = submap == null || info.mapPosition.submapId == null
                     || info.mapPosition.submapId.intValue() == submap;
             if (!sameSession || !sameFloor || !sameSubmap) { out.otherLayer++; continue; }
+            m.stale = info.stale;
             placed.add(m);
         }
         List<ApiModels.MapMarker> shown = applyFilters(placed, settings);
@@ -201,6 +202,7 @@ public final class ServerSnapshotBuilder {
         for (ApiModels.MapMarker m : sorted) {
             if (!MapSettingsState.matchesRisk(risk, m.hazardLevel)) continue;
             if (!MapSettingsState.matchesType(type, m.poiType)) continue;
+            if (latest && m.stale) continue;
             if (latest && m.coord != null) {
                 boolean dup = false;
                 for (ApiModels.MapMarker k : kept) {
