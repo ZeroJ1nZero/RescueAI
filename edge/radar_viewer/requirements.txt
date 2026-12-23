@@ -1,0 +1,4 @@
+pyserial>=3.5
+opencv-python>=4.10
+numpy>=2.0
+pyorbbecsdk2>=2.1.3
