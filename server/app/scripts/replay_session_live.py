@@ -181,7 +181,7 @@ class Driver:
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         # replay 출력은 위치 추정을 다시 계산하려고 만드는 사본: 압축하면 이 PC에서 쓰기가 30 fps를 못 따라가
         # 분석 결과가 밀리고(분석 ~0.4 Hz) 압축을 끄면 ~3 Hz. 보고 뒤 지움 (--keep-output으로 보관)
-        cfg["storage"]["path"] = str((Path(a.edge_dir).resolve() / "results" / "replay-live-sessions"))
+        cfg["storage"]["path"] = str((Path(a.edge_dir).resolve() / "results" / ("live-sessions" if a.live_seconds else "replay-live-sessions")))
         if not a.keep_compression:
             cfg["hdf5"]["compression"] = None
         cfg["live"].update(enabled=True, server_url=a.server, mission_id=a.mission)
@@ -197,7 +197,7 @@ class Driver:
         r.raise_for_status()
         self.token = r.json()["access_token"]
         if a.new_mission:
-            m = self.app("POST", "/missions", json={"title": f"실제 세션 replay {Path(a.session).parent.name}",
+            m = self.app("POST", "/missions", json={"title": "카메라 실시간" if a.live_seconds else f"실제 세션 replay {Path(a.session).parent.name}",
                                                     "building_id": 1, "device_id": a.device_id})
             a.mission = m["mission_id"]
             self.log(f"새 작전 #{a.mission}")
@@ -224,10 +224,14 @@ class Driver:
         exe = Path(a.edge_dir).resolve() / ".venv" / "Scripts" / "fire-vision.exe"
         if not exe.exists():
             exe = Path(a.edge_dir).resolve() / ".venv" / "bin" / "fire-vision"
-        cmd = [str(exe), "spatial", "replay", "--config", cfg, str(Path(a.session).resolve())]
-        if not a.no_realtime:
-            cmd.insert(3, "--realtime")
-        self.log("replay 시작: " + " ".join(cmd[1:4]) + f" {Path(a.session).parent.name}")
+        if a.live_seconds:
+            cmd = [str(exe), "spatial", "record", "--config", cfg, "--duration", str(a.live_seconds)]
+        else:
+            cmd = [str(exe), "spatial", "replay", "--config", cfg, str(Path(a.session).resolve())]
+        if not a.live_seconds and not a.no_realtime:
+            cmd[3:3] = ["--realtime", "--speed", str(a.speed)]
+        self.log(f"카메라 실시간 촬영 시작: {a.live_seconds:.0f}초" if a.live_seconds else
+                 "replay 시작: " + " ".join(cmd[1:4]) + f" {Path(a.session).parent.name}")
         self.replay_t0 = time.monotonic()
         self.proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE,
                                                          stderr=asyncio.subprocess.PIPE, cwd=str(Path(a.edge_dir).resolve()))
@@ -266,7 +270,7 @@ class Driver:
             await asyncio.sleep(a.wait_markers)
         listener.cancel()
 
-        report = {"session": Path(a.session).parent.name, "replay_seconds": round(replay_s, 1),
+        report = {"session": "카메라 실시간" if a.live_seconds else Path(a.session).parent.name, "replay_seconds": round(replay_s, 1),
                   "replay_state": final.get("state"), "replay_error": final.get("error"),
                   "live_session_id": self.sid, "uplink": final.get("live"),
                   "health": final.get("health"), "timeline": self.timeline}
@@ -274,7 +278,7 @@ class Driver:
         if out_dir and (Path(out_dir) / "session.h5").exists():
             report["pose"] = pose_report(Path(out_dir) / "session.h5")
             report["replay_output"] = out_dir
-            if not a.keep_output:
+            if not a.keep_output and not a.live_seconds:
                 import shutil
                 shutil.rmtree(out_dir, ignore_errors=True)
                 report["replay_output"] = None
@@ -320,6 +324,24 @@ def _count(items, key):
     return out
 
 
+def loop_gap(poses) -> Optional[Dict[str, Any]]:
+    """시작점-끝점 간격 (한 바퀴 돌아온 촬영 확인용). 끊긴 곳은 끊기기 직전 자세에서 이어진다고 봄"""
+    import numpy as np
+    world, last, sub, first = np.eye(4), None, None, None
+    for p in poses:
+        if p["status"] not in (b"tracked", "tracked"):
+            continue
+        T = np.asarray(p["T_map_from_depth"], float)
+        if last is not None and int(p["submap_id"]) != sub:
+            world = last @ np.linalg.inv(T)
+        sub, last = int(p["submap_id"]), world @ T
+        first = last[:3, 3].copy() if first is None else first
+    if last is None:
+        return None
+    d = last[:3, 3] - first
+    return {"gap_m": round(float(np.linalg.norm(d[:2])), 2), "height_gap_m": round(float(abs(d[2])), 2)}
+
+
 def pose_report(h5_path: Path) -> Dict[str, Any]:
     """replay 출력의 derived/poses: 분석된 깊이 프레임마다 한 줄 (status, submap_id, T_map_from_depth)"""
     import h5py
@@ -350,7 +372,7 @@ def pose_report(h5_path: Path) -> Dict[str, Any]:
             "tracked_ratio_of_analyzed": round(float(tracked.mean()), 3) if len(poses) else None,
             "tracked_ratio_of_recorded": round(float(tracked.sum()) / depth_frames, 3) if depth_frames else None,
             "tracking_drops": drops, "submaps": len(submaps), "new_submaps_after_break": max(0, len(submaps) - 1),
-            "not_tracked_reasons": reasons, "distance_m": round(dist, 2),
+            "not_tracked_reasons": reasons, "distance_m": round(dist, 2), "loop_gap": loop_gap(poses),
             "duration_s": round(float(t[-1] - t[0]) / 1e6, 1) if len(t) else None}
 
 
@@ -363,6 +385,8 @@ def print_report(r: Dict[str, Any]):
         print(f"  추적 성공 비율: 분석 프레임 중 {p['tracked_ratio_of_analyzed']:.1%}, 녹화 프레임 중 {p['tracked_ratio_of_recorded']:.1%}")
         print(f"  끊김 {p['tracking_drops']}회, submap {p['submaps']}개, 실패 이유 {p['not_tracked_reasons']}")
         print(f"  이동 거리(같은 submap 안 누적) {p['distance_m']} m  / 시간 {p['duration_s']} s")
+        if p.get("loop_gap"):
+            print(f"  시작점-끝점 간격 {p['loop_gap']['gap_m']} m (높이 차 {p['loop_gap']['height_gap_m']} m)")
     u = r.get("uplink") or {}
     if u:
         print(f"  송신: 자세 {u.get('poses_sent')} (버림 {u.get('poses_dropped')}), 스냅샷 {u.get('frames_sent')} "
@@ -385,13 +409,15 @@ def print_report(r: Dict[str, Any]):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("session", help="녹화 세션의 session.h5")
+    p.add_argument("session", nargs="?", help="녹화 세션의 session.h5 (--live-seconds면 생략)")
+    p.add_argument("--live-seconds", type=float, help="녹화 파일 대신 연결된 카메라로 N초 동안 실시간 촬영 (촬영본은 results/live-sessions에 보관)")
     p.add_argument("--server", default="http://127.0.0.1:8000")
     p.add_argument("--mission", type=int, default=1)
     p.add_argument("--new-mission", action="store_true", help="EDGE-CAM-01로 새 작전을 만들어 사용 (앱 작전 번호도 맞출 것)")
     p.add_argument("--edge-dir", default=str(Path(__file__).resolve().parents[3] / "edge" / "fire_vision"))
     p.add_argument("--config", default="configs/spatial-pc-live.json", help="edge-dir 기준")
     p.add_argument("--no-realtime", action="store_true", help="녹화 속도 대신 가능한 빨리 재생")
+    p.add_argument("--speed", type=float, default=1.0, help="재생 속도 (0.5 = 절반 속도: 분석이 건너뛰는 프레임이 줄어 추적이 덜 끊김)")
     p.add_argument("--lat", type=float, default=37.5665)
     p.add_argument("--lon", type=float, default=126.9780)
     p.add_argument("--heading", type=float, default=90.0, help="진입 방향 (진북 기준 시계 방향, 도)")
@@ -414,6 +440,8 @@ def main():
     p.add_argument("--pin", default="123456")
     p.add_argument("--device-id", default="EDGE-CAM-01")
     a = p.parse_args()
+    if bool(a.session) == bool(a.live_seconds):
+        p.error("session.h5 경로와 --live-seconds 중 하나만 쓰세요")
     if a.no_floor_change or not a.app_setup:
         a.floor_at = []
     else:
