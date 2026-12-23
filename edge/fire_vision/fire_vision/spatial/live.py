@@ -22,6 +22,12 @@ Payloads (session coordinates: submap origin, X forward, Y left, Z up, m):
   frame  {frame_index, time_us, timestamp, jpeg(base64), pose{submap_id, T_map_from_depth}|null,
           points{shape[h,w,3], dtype float16, encoding zlib+base64, data}|null, points_stride}
          points[r, c] is the depth-frame 3D point registered to color pixel (c*stride, r*stride), NaN = none.
+  radar  {time_us, timestamp, position[3], position_frame session|device, submap_id|null, pose_age_ms|null,
+          position_radar[3], range_m, azimuth_deg, elevation_deg, num_points, num_frames, doppler_mps, snr_db,
+          points[[x, y, z, doppler, snr]] (radar frame)}
+         position: the moving cluster placed with the latest tracked camera pose (session coordinates); with no
+         tracked pose yet it is relative to the device (position_frame=device, submap_id null).
+         Radar detections are sent ahead of snapshots and wake the sender at once (demo target: marker in ~2 s).
 """
 from __future__ import annotations
 
@@ -41,6 +47,8 @@ from collections import deque
 from pathlib import Path
 
 import numpy as np
+
+from .geometry import AXIS_MAP_FROM_OPTICAL
 
 log = logging.getLogger("fire_vision.live")
 
@@ -113,7 +121,7 @@ class Spool:
     (``reject`` → ``rejected/``). Writes are atomic (temp file + rename), so a crash leaves
     either the whole item or nothing. Sequence numbers continue across restarts.
     """
-    KINDS = ("poses", "frame")
+    KINDS = ("poses", "frame", "radar")
 
     def __init__(self, directory):
         self.dir = Path(directory)
@@ -187,6 +195,9 @@ class LiveUplink:
         self.stride = int(self.config.get("points_stride", 4))
         self.jpeg_quality = int(self.config.get("jpeg_quality", 85))
         self.max_batch = int(self.config.get("max_batch_poses", 500))
+        self.max_radar_batch = 50  # server limit per request
+        # radar position seen from the camera (right, forward, up, m); set by the controller from radar.offset_m
+        self.radar_offset_m = list(self.config.get("radar_offset_m") or [0.0, 0.0, -0.05])
         # Disk budget for the spool; above it new snapshots are dropped (poses are tiny and always kept).
         self.spool_max_bytes = int(self.config.get("spool_max_bytes", 2 * 1024**3))
         if self.pose_period_us <= 0 or self.frame_period_us <= 0 or self.batch_s <= 0 or self.stride < 1:
@@ -198,17 +209,21 @@ class LiveUplink:
         self.lock = threading.Lock()
         self.poses = deque()     # offered, not yet spooled (sender spools every batch interval)
         self.frames = deque()    # offered snapshots (raw arrays), not yet encoded/spooled
+        self.radar = deque()     # offered radar detections, not yet spooled
+        self.last_tracked = None  # (T_map_from_depth ndarray, submap_id, time_us) of the latest tracked pose
         self.last_pose_us = None
         self.last_status = None
         self.last_frame_us = None
         self.offset_ms = None
         self.session_id = None
         self.closing = threading.Event()
+        self.wake = threading.Event()  # radar detection offered: send now instead of at the next batch tick
         self.thread = None
         self.stats = {"poses_offered": 0, "tracked_poses_offered": 0, "poses_sent": 0, "poses_dropped": 0, "frames_sent": 0,
                       "frames_dropped": 0, "frames_spooled": 0, "errors": 0, "last_error": None, "connected": False,
                       "live_session_id": None, "rejected_files": 0, "max_spool_files": 0,
-                      "offline_since": None, "longest_offline_s": 0.0}
+                      "offline_since": None, "longest_offline_s": 0.0,
+                      "radar_offered": 0, "radar_sent": 0, "radar_dropped": 0, "radar_without_pose": 0}
 
     # ------------------------------------------------------------ analysis thread
     def offer(self, result, color=None, color_index=-1):
@@ -224,6 +239,8 @@ class LiveUplink:
         T = pose.get("T_map_from_depth")
         tracked = status == "tracked" and T is not None
         with self.lock:
+            if tracked:
+                self.last_tracked = (np.asarray(T, float), int(pose["submap_id"]), int(t))
             due = self._due(t, self.last_pose_us, self.pose_period_us)
             if due or status != self.last_status:
                 item = {"time_us": int(t), "timestamp": timestamp, "status": status, "reason": pose.get("reason"),
@@ -235,13 +252,43 @@ class LiveUplink:
                 self.stats["poses_offered"] += 1
                 self.stats["tracked_poses_offered"] += int(tracked)
                 self.last_pose_us, self.last_status = t, status
-            if color is not None and self._due(t, self.last_frame_us, self.frame_period_us):
-                points = result.get("registered_points")
+            points = result.get("registered_points")
+            # Prefer a frame that has depth points (objects can be placed); without one, send late rather than never.
+            if color is not None and self._due(t, self.last_frame_us, self.frame_period_us) and (
+                    points is not None or self._due(t, self.last_frame_us, 1.5 * self.frame_period_us)):
                 self.frames.append({"frame_index": int(color_index), "time_us": int(t), "timestamp": timestamp,
                                     "color": color, "points": points,
                                     "pose": {"submap_id": int(pose["submap_id"]),
                                              "T_map_from_depth": np.asarray(T, float).tolist()} if tracked else None})
                 self.last_frame_us = t
+
+    # ------------------------------------------------------------ radar thread
+    def offer_radar(self, detection):
+        """Non-blocking. detection: radar.MotionDetector output (position_radar in the radar frame)."""
+        from .radar import radar_to_optical
+        wall_ms = self.wall() * 1000.0
+        with self.lock:
+            if self.offset_ms is None:  # no camera frame yet: session time origin unknown
+                self.stats["radar_dropped"] += 1
+                return
+            time_us = max(0, int((wall_ms - self.offset_ms) * 1000.0))
+            p = np.append(radar_to_optical(detection["position_radar"], self.radar_offset_m), 1.0)
+            if self.last_tracked is not None:
+                T, submap, t_pose = self.last_tracked
+                m = T @ p
+                item = {"position_frame": "session", "submap_id": submap,
+                        "pose_age_ms": max(0, int((time_us - t_pose) / 1000))}
+            else:
+                m = AXIS_MAP_FROM_OPTICAL @ p
+                item = {"position_frame": "device", "submap_id": None, "pose_age_ms": None}
+                self.stats["radar_without_pose"] += 1
+            item.update(time_us=time_us, timestamp=int(wall_ms), position=[round(float(v), 4) for v in m[:3]])
+            item.update({k: detection[k] for k in ("position_radar", "range_m", "azimuth_deg", "elevation_deg",
+                                                   "num_points", "num_frames", "doppler_mps", "snr_db", "points")
+                         if k in detection})
+            self.radar.append(item)
+            self.stats["radar_offered"] += 1
+        self.wake.set()
 
     @staticmethod
     def _due(t, last, period):
@@ -256,6 +303,7 @@ class LiveUplink:
 
     def close(self, timeout_s=None):
         self.closing.set()
+        self.wake.set()
         if self.thread is not None:
             self.thread.join(float(self.config.get("close_timeout_s", 30.0)) if timeout_s is None else timeout_s)
 
@@ -267,7 +315,8 @@ class LiveUplink:
                 stats["longest_offline_s"] = max(stats["longest_offline_s"],
                                                  round(self.clock() - stats["offline_since"], 2))
             return dict(stats, pose_backlog=len(self.poses), spool_pending_poses=counts["poses"],
-                        spool_pending_frames=counts["frame"], spool_bytes=size, spool_dir=str(self.spool.dir))
+                        spool_pending_frames=counts["frame"], spool_pending_radar=counts["radar"],
+                        spool_bytes=size, spool_dir=str(self.spool.dir))
 
     def _error(self, exc):
         with self.lock:
@@ -306,8 +355,12 @@ class LiveUplink:
             self.poses.clear()
             frames = list(self.frames)
             self.frames.clear()
+            radar = list(self.radar)
+            self.radar.clear()
         for i in range(0, len(poses), self.max_batch):
             self.spool.put("poses", {"poses": poses[i:i + self.max_batch]})
+        for i in range(0, len(radar), self.max_radar_batch):
+            self.spool.put("radar", {"detections": radar[i:i + self.max_radar_batch]})
         for frame in frames:
             if self.spool.counts()[1] >= self.spool_max_bytes:
                 with self.lock:
@@ -326,32 +379,39 @@ class LiveUplink:
 
     def _send_poses(self):
         """All spooled pose files, oldest first, merged up to max_batch poses per request."""
+        self._send_batches("poses", "poses", "/poses", self.max_batch, "poses_sent", "poses_dropped")
+
+    def _send_radar(self):
+        """All spooled radar detections, oldest first (the server merges repeats into one marker)."""
+        self._send_batches("radar", "detections", "/radar", self.max_radar_batch, "radar_sent", "radar_dropped")
+
+    def _send_batches(self, kind, key, path, limit, sent_stat, dropped_stat):
         while True:
             seqs, batch = [], []
-            for seq in self.spool.pending("poses"):
-                poses = self.spool.load("poses", seq)["poses"]
-                if batch and len(batch) + len(poses) > self.max_batch:
+            for seq in self.spool.pending(kind):
+                items = self.spool.load(kind, seq)[key]
+                if batch and len(batch) + len(items) > limit:
                     break
                 seqs.append(seq)
-                batch.extend(poses)
+                batch.extend(items)
             if not batch:
                 for seq in seqs:  # empty files
-                    self.spool.done("poses", seq)
+                    self.spool.done(kind, seq)
                 return
             try:
-                self.transport.post(f"/sessions/{self.session_id}/poses", {"poses": batch})
+                self.transport.post(f"/sessions/{self.session_id}{path}", {key: batch})
             except TransportError as e:
                 if permanent(e):
                     for seq in seqs:
-                        self.spool.reject("poses", seq)
+                        self.spool.reject(kind, seq)
                     with self.lock:
-                        self.stats["poses_dropped"] += len(batch)
+                        self.stats[dropped_stat] += len(batch)
                         self.stats["rejected_files"] += len(seqs)
                 raise
             for seq in seqs:
-                self.spool.done("poses", seq)
+                self.spool.done(kind, seq)
             with self.lock:
-                self.stats["poses_sent"] += len(batch)
+                self.stats[sent_stat] += len(batch)
             self._online()
 
     def _send_frame(self):
@@ -380,6 +440,7 @@ class LiveUplink:
             self._open()
         while True:
             self._send_poses()
+            self._send_radar()
             if not self._send_frame():
                 return
             self._spool_offered()  # keep fresh poses flowing while a snapshot backlog drains
@@ -412,7 +473,8 @@ class LiveUplink:
                     break
                 time.sleep(min(0.2, retry_s))
                 continue
-            self.closing.wait(self.batch_s)
+            self.wake.wait(self.batch_s)
+            self.wake.clear()
         self._finish()
 
     def _finish(self):
@@ -427,9 +489,9 @@ class LiveUplink:
             self._error(e)
         counts, size = self.spool.counts()
         if sum(counts.values()):
-            log.warning("live uplink: %s pose batches and %s snapshots (%d bytes) left in %s; "
-                        "send later with `fire-vision spatial live-flush`", counts["poses"], counts["frame"], size,
-                        self.spool.dir)
+            log.warning("live uplink: %s pose batches, %s radar batches and %s snapshots (%d bytes) left in %s; "
+                        "send later with `fire-vision spatial live-flush`", counts["poses"], counts["radar"],
+                        counts["frame"], size, self.spool.dir)
 
 
 def spool_directory(config, session_key):

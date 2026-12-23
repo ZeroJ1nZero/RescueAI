@@ -18,6 +18,8 @@ inference = ["opencv-python-headless>=4.8,<6"]
 # open3d 0.20.0 adds Windows/Python 3.13-3.14 wheels; cv2 undistorts Gemini 2 color before odometry
 odometry = ["open3d>=0.19.0,<0.21", "opencv-python-headless>=4.8,<6"]
 camera = ["pyorbbecsdk2>=2.1,<3"]
+# TI IWR6843LEVM radar (serial CLI + data ports) for the live radar markers
+radar = ["pyserial>=3.5,<4"]
 test = ["pytest>=8,<10"]
 
 [tool.setuptools.package-data]

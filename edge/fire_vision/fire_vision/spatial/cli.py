@@ -25,7 +25,7 @@ def load_config(path):
         raise ValueError("storage.path required")
     # Paths are resolved relative to config, not systemd's working directory.
     root=Path(path).resolve().parent
-    for group,key in (("storage","path"),("storage","mount_path"),("source","path"),("detector","model")):
+    for group,key in (("storage","path"),("storage","mount_path"),("source","path"),("detector","model"),("radar","cfg")):
         value=c.get(group,{}).get(key)
         if value:
             c[group][key]=str((root/Path(value).expanduser()).resolve())
@@ -50,6 +50,9 @@ def main(argv=None):
     flush.add_argument("--config",required=True)
     flush.add_argument("session_key",nargs="?",help="session folder name; default: every folder in the spool root")
     flush.add_argument("--timeout",type=float,default=600.0,help="seconds to keep retrying per session")
+    rc=sub.add_parser("radar-check",help="radar only: configure the IWR6843, print detections (hand-wave test before the demo)")
+    rc.add_argument("--config",required=True,help="config with a radar section (ports, cfg, thresholds)")
+    rc.add_argument("--duration",type=float,default=0,help="seconds; 0 = until Ctrl+C")
     tum=sub.add_parser("import-tum",help="convert a TUM RGB-D sequence folder (CC BY 4.0) to a replay input session.h5")
     tum.add_argument("sequence",help="extracted folder with rgb.txt, depth.txt, groundtruth.txt")
     tum.add_argument("--out",required=True,help="output root; the session folder is created inside")
@@ -92,8 +95,27 @@ def main(argv=None):
             for key in keys:
                 result=flush(config["live"],root/key,key,args.timeout)
                 print(strict_json({"session_key":key,**result}),flush=True)
-                if result["spool_pending_poses"] or result["spool_pending_frames"]: code=2
+                if result["spool_pending_poses"] or result["spool_pending_frames"] or result["spool_pending_radar"]: code=2
             return code
+        if args.command=="radar-check":
+            from .radar import RadarReceiver, check_settings
+            config=load_config(args.config)
+            check_settings(config.get("radar") or {})
+            def show(d):
+                print(strict_json({"detection":{k:d[k] for k in ("range_m","azimuth_deg","elevation_deg","num_points",
+                                                               "num_frames","doppler_mps","snr_db","position_radar")}}),flush=True)
+            rx=RadarReceiver(config["radar"],show).start()
+            end=time.monotonic()+args.duration if args.duration else float("inf")
+            try:
+                while time.monotonic()<end:
+                    time.sleep(min(2.0,max(0.0,end-time.monotonic())))
+                    print(strict_json({"radar":rx.status()}),flush=True)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                rx.stop()
+            status=rx.status()
+            return 0 if status["frames"]>0 else 2
         if args.command=="import-tum":
             from .tum import convert as convert_tum
             print(convert_tum(args.sequence,args.out,max_seconds=args.max_seconds))

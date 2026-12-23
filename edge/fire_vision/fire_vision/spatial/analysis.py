@@ -78,7 +78,7 @@ class PoseEstimator:
         # Constant-velocity initial guess (last frame-to-frame motion, scaled by time step).
         self.use_prior = bool(config.get("motion_prior", False))
         self.velocity = None
-        if self.backend not in {"synthetic", "open3d", "disabled"}:
+        if self.backend not in {"synthetic", "open3d", "static", "disabled"}:
             raise ValueError(f"unsupported pose backend: {self.backend}")
         if self.backend == "synthetic" and not self.synthetic_input:
             raise ValueError("synthetic pose backend requires synthetic input")
@@ -92,6 +92,10 @@ class PoseEstimator:
             if not self.synthetic_input:
                 raise ValueError("synthetic pose backend requires synthetic input")
             self.feature.update(status="success", reason=None)
+        elif self.backend == "static":
+            # Device standing still (radar demo): always tracked at the submap origin, even when smoke
+            # blinds the depth camera. Not a pose estimate: never use it for a device that moves.
+            self.feature.update(status="success", reason=None, assumption="device_stationary")
         elif self.backend == "open3d":
             try:
                 import open3d as o3d
@@ -139,6 +143,9 @@ class PoseEstimator:
         timestamp = int(capture.depth.time_us) if capture.depth is not None else 0
         if self.feature["status"] != "success":
             return self._record(depth_index, timestamp, "disabled", reason="pose_disabled")
+        if self.backend == "static":
+            self.submap = max(self.submap, 0)  # one submap for the whole session (the device never moves)
+            return self._record(depth_index, timestamp, "tracked", AXIS_MAP_FROM_OPTICAL)
         if not sync_valid:
             self.reset()
             return self._record(depth_index, timestamp, "invalid_sync", reason="invalid_sync")

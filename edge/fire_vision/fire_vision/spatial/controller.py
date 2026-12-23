@@ -69,6 +69,11 @@ class SessionController:
                 if (self.config.get("live") or {}).get("enabled"):
                     from .live import make_transport
                     make_transport(self.config["live"])  # fail at prepare, not mid-session
+                if (self.config.get("radar") or {}).get("enabled"):
+                    if not (self.config.get("live") or {}).get("enabled"):
+                        raise ValueError("radar.enabled requires live.enabled (radar detections go to the server)")
+                    from .radar import check_settings
+                    check_settings(self.config["radar"])
                 self.error=None
                 self._state("READY")
             except Exception as exc:
@@ -97,6 +102,7 @@ class SessionController:
             if hasattr(self,"stop_requested"): del self.stop_requested
             self.result=None
             self.live=None
+            self.radar=None
             self._state("RECORDING")
             self.thread=threading.Thread(target=self._run,name="spatial-session",daemon=False)
             self.thread.start()
@@ -128,9 +134,11 @@ class SessionController:
 
     def status(self):
         live=getattr(self,"live",None)
+        radar=getattr(self,"radar",None)
         return {"state":self.state,"error":self.error,"session_directory":str(self.session_directory) if self.session_directory else None,
                 "health":self.health.snapshot(),"features":getattr(self,"features",{}),
-                "live":live.status() if live is not None else None}
+                "live":live.status() if live is not None else None,
+                "radar":radar.status() if radar is not None else None}
 
     def close(self):
         self.request_shutdown()
@@ -154,6 +162,7 @@ class SessionController:
         source=None
         workers=[]
         uplink=None
+        radar=None
         final_started=time.monotonic()
 
         def fail(exc):
@@ -180,11 +189,19 @@ class SessionController:
             if live_config.get("enabled"):
                 # Server uplink is best effort: it never blocks or fails the recording.
                 from .live import LiveUplink, spool_directory
-                uplink=LiveUplink(dict(live_config,pose_backend=self.config.get("pose",{}).get("backend")),
+                radar_config=self.config.get("radar") or {}
+                uplink=LiveUplink(dict(live_config,pose_backend=self.config.get("pose",{}).get("backend"),
+                                       radar_offset_m=radar_config.get("offset_m")),
                                   self.session_directory.name,
                                   spool_dir=spool_directory(self.config,self.session_directory.name)).start()
                 pipeline.registered_points_stride=uplink.stride
                 self.live=uplink
+                if radar_config.get("enabled"):
+                    # Radar runs beside the camera pipeline; a radar failure only stops radar detections.
+                    from .radar import RadarReceiver
+                    radar=RadarReceiver(radar_config,uplink.offer_radar)
+                    radar.start()
+                    self.radar=radar
 
             def analyze():
                 epoch=-1
@@ -310,6 +327,7 @@ class SessionController:
                 with self.lock:
                     if self.state=="RECORDING": self._state("FINALIZING")
                 for worker in workers: worker.join()
+                if radar is not None: radar.stop()
                 if uplink is not None: uplink.close()
             if errors: raise RuntimeError(errors[0])
             self.guard.check()
@@ -335,6 +353,7 @@ class SessionController:
             except OSError: logging.error("unable to persist failure record")
             with self.lock: self._state("ERROR")
         finally:
+            if radar is not None: radar.stop()
             if uplink is not None: uplink.close()
             if source is not None:
                 try: source.close()
