@@ -44,6 +44,33 @@ RescueAI의 `edge/fire_vision/`에 있는 독립 Python 프로젝트다. Jetson 
 - 장비 키: `live.device_key`(개발용 시드 키) 대신 환경변수 `RESCUE_EDGE_DEVICE_KEY`를 쓰면 그 값이 우선한다.
 - 카메라 없이 송신만 확인: `configs/spatial-synthetic-live.json` (합성 자세, 실측 아님).
 
+## 레이더 감지 마커 시연 (Jetson)
+
+연기로 카메라가 가려져도 TI IWR6843LEVM 레이더가 움직임(흔드는 손)을 잡으면 앱 지도에 "레이더 감지" 마커가 뜬다.
+의도: [`docs/intent/레이더_실시간_마커_시연.md`](../../docs/intent/레이더_실시간_마커_시연.md), 규격: [`docs/api_specification.md` 10.8](../../docs/api_specification.md).
+
+```bash
+# Jetson, 이 디렉터리에서 (venv는 보드 설치 안내대로)
+.venv/bin/python -m pip install -e ".[spatial,camera,radar]"
+ls /dev/ttyUSB*            # CP2105 두 포트: 보통 낮은 번호가 설정(Enhanced), 높은 번호가 데이터(Standard)
+sudo usermod -aG dialout $USER   # 시리얼 권한 (다시 로그인)
+# configs/spatial-jetson-radar-demo.json: live.server_url(서버 노트북 IP), radar.cli_port/data_port 확인
+.venv/bin/fire-vision spatial radar-check --config configs/spatial-jetson-radar-demo.json --duration 20
+#   2초마다 {"radar": {frames, points, detections ...}}, 손을 흔들면 {"detection": {range_m, azimuth_deg ...}}
+.venv/bin/fire-vision spatial serve --config configs/spatial-jetson-radar-demo.json
+#   start → 녹화·송신·레이더 시작 / status → "radar"(frames, detections, last_error)와 "live"(radar_sent) / stop
+```
+
+- 레이더 설정: `configs/radar/iwr6843_3d.cfg` (mmWave SDK 3.5 OOB, `clutterRemoval` 켬 → 움직이는 점만, 약 35 cm 안은 걸러짐, 10 fps).
+- 감지: 최근 0.35초(3~4프레임) 점 중 0.5 m 안에 모인 무리가 3점·2프레임 이상이면 사람 후보 (`fire_vision/spatial/radar.py`, `radar.*` 설정으로 조정).
+  사람·물체 구분, 쓰러져 움직이지 않는 사람, 호흡 감지는 하지 않는다.
+- 위치: 레이더 점 → 카메라 좌표(`radar.offset_m` = 카메라 기준 레이더 위치 오른쪽·앞·위, 기본 아래 5 cm) → 최근 추적된 카메라 자세로 세션 좌표.
+  시연 장치는 움직이지 않으므로 `pose.backend: "static"`(항상 원점)을 쓴다. 연기로 깊이가 망가져도 마커 위치가 유지된다.
+- 송신: 감지는 디스크 버퍼를 거쳐 **바로** 보낸다(송신 스레드를 깨움, 스냅샷보다 먼저). 레이더가 빠지거나 오류가 나도 녹화는 계속되고 2초마다 다시 연결한다.
+- 레이더 데이터의 SSD 녹화(`session.h5` v1.1.0)는 하지 않는다 (서버 `raw_telemetry_logs`에만 남음).
+- 레이더·보드 없이 서버·앱 흐름만 확인: `server/app/scripts/simulate_radar_demo.py`.
+- Windows PC에서 레이더 확인: 위 `radar-check`를 `cli_port: COM9`, `data_port: COM10`인 설정으로 실행 (12-21 실제 보드: 10 fps 수신, 불량 패킷 0).
+
 ## 보드에서 시작하기
 
 SSD로 옮겨 실행하려면 [SSD 실행 안내](docs/ssd-transfer.md)와 [명령 모음 스크립트](scripts/jetson-setup.sh)를 사용한다. 기본 실행은 보드 조회이며 설치는 단계별 명령으로 선택한다.
